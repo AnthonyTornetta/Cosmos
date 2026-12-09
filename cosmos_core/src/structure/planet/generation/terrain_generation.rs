@@ -22,6 +22,14 @@ pub const WORKGROUP_SIZE: u32 = 256;
 pub const N_CHUNKS: u32 = 32;
 /// The dimensions of the values array. This should also be
 pub const DIMS: usize = CHUNK_DIMENSIONS_USIZE * CHUNK_DIMENSIONS_USIZE * CHUNK_DIMENSIONS_USIZE * N_CHUNKS as usize;
+/// Number of surface lattice nodes along each side of one face of a chunk's lattice.
+///
+/// Must match `LATTICE_SIZE` in `assets/cosmos/shaders/biosphere/surface_lattice.wesl`.
+pub const SURFACE_LATTICE_SIZE: usize = 72;
+/// Number of surface lattice nodes reserved for all chunks generated in one GPU call (6 faces per chunk).
+pub const SURFACE_LATTICE_DIMS: usize = SURFACE_LATTICE_SIZE * SURFACE_LATTICE_SIZE * 6 * N_CHUNKS as usize;
+/// Bytes per surface lattice node (`SurfaceNode` in the shader: four `f32`s).
+const SURFACE_LATTICE_NODE_SIZE: usize = 4 * size_of::<f32>();
 
 #[derive(Default, Debug, ShaderType, Pod, Zeroable, Clone, Copy)]
 #[repr(C)]
@@ -96,6 +104,20 @@ impl ComputeShader for ComputeShaderInstance {
     }
 }
 
+#[derive(TypePath, Default)]
+/// Internally used by `bevy_app_compute`. Evaluates each chunk's surface lattice before the voxel pass.
+struct SurfaceLatticeShaderInstance;
+
+impl ComputeShader for SurfaceLatticeShaderInstance {
+    fn shader() -> ShaderRef {
+        "temp/shaders/biosphere/main.wesl".into()
+    }
+
+    fn entry_point<'a>() -> &'a str {
+        "generate_surface_lattice"
+    }
+}
+
 #[derive(Default)]
 /// The shader worker that is responsible for Biophere terrain generation
 ///
@@ -163,6 +185,7 @@ impl PlanetTerrainSeed {
 impl ComputeWorker for BiosphereShaderWorker {
     fn build(world: &mut bevy::prelude::World) -> AppComputeWorker<Self> {
         assert!((DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
+        assert!((SURFACE_LATTICE_DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
 
         const GRAD_TABLE: [Vec3; 24] = [
             Vec3::new(-11.0, 4.0, 4.0),
@@ -201,9 +224,15 @@ impl ComputeWorker for BiosphereShaderWorker {
             .add_empty_uniform("chunk_count", size_of::<u32>() as u64)
             .add_empty_staging("values", size_of::<[TerrainData; DIMS]>() as u64)
             .add_uniform("grad_table", &GRAD_TABLE)
+            .add_empty_storage("columns", (SURFACE_LATTICE_DIMS * SURFACE_LATTICE_NODE_SIZE) as u64)
+            // Binding numbers are the index into these lists, so both passes bind the same buffers in the same order.
+            .add_pass::<SurfaceLatticeShaderInstance>(
+                [SURFACE_LATTICE_DIMS as u32 / WORKGROUP_SIZE, 1, 1],
+                &["permutation_table", "params", "chunk_count", "values", "grad_table", "columns"],
+            )
             .add_pass::<ComputeShaderInstance>(
-                [DIMS as u32 / WORKGROUP_SIZE, 1, 1], //SIZE / WORKGROUP_SIZE, SIZE / WORKGROUP_SIZE, SIZE / WORKGROUP_SIZE
-                &["permutation_table", "params", "chunk_count", "values", "grad_table"],
+                [DIMS as u32 / WORKGROUP_SIZE, 1, 1],
+                &["permutation_table", "params", "chunk_count", "values", "grad_table", "columns"],
             )
             .asynchronous(Some(Duration::from_millis(100)))
             .build()

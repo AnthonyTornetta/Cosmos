@@ -15,6 +15,14 @@ struct GenerationParams {
     biosphere_id: vec4<u32>,
 }
 
+/// References the noise tables without changing anything.
+///
+/// Each compute pass binds the same buffers, and wgpu only accepts a binding if the entry point
+/// uses it, so passes that don't need noise call this behind a branch that never runs.
+fn touch_noise_tables() -> u32 {
+    return permutation_table[0].x + u32(grad_table[0].x);
+}
+
 struct TerrainData {
     depth: i32,
     data: u32,
@@ -124,9 +132,12 @@ fn fbm(p: vec3<f32>, n: i32) -> f32 {
 
 const PLANET_SHAPE_POWER: f32 = 10.0;
 
-struct TerrainShape {
-    depth: i32,
+struct SurfaceShape {
+    /// Distance (in blocks, measured with `lp_radius`) from the planet's center to the terrain surface in this direction.
+    surface_radius: f32,
+    /// Height of the terrain as a percentage in [0, 100].
     elevation: f32,
+    /// The seeded noise-domain point this direction was sampled at.
     sample_point: vec3<f32>,
 }
 
@@ -181,17 +192,15 @@ fn terrain_seed_offset(seed: vec4<u32>) -> vec3<f32> {
     ) * 0.125;
 }
 
-fn calculate_depth_at(coords_f32: vec3<f32>, seed: vec4<u32>, sea_level: f32) -> TerrainShape {
+/// Calculates the terrain surface for a direction from the planet's center.
+///
+/// `surface_point` must lie on the `lp_radius(p) == sea_level` surface (a direction scaled so
+/// that its `lp_radius` equals the sea level). The result only depends on direction, so it can be
+/// sampled on a 2D lattice and interpolated rather than evaluated for every voxel.
+fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32) -> SurfaceShape {
     let default_iterations = 4;
 
-    let radius = lp_radius(coords_f32);
-    let offset = terrain_seed_offset(seed);
-    var point = offset;
-    if radius > 0.0001 {
-        // Project onto one shared superellipsoid surface whose coordinates remain
-        // continuous across every face, edge, and corner.
-        point += coords_f32 * (sea_level / radius);
-    }
+    let point = terrain_seed_offset(seed) + surface_point;
 
     // Domain warp makes things look natural
     let warp_frequency: f32 = 0.07;
@@ -297,101 +306,13 @@ fn calculate_depth_at(coords_f32: vec3<f32>, seed: vec4<u32>, sea_level: f32) ->
     let min_value: f32 = 0.75 * f32(sea_level);
     let max_value: f32 = 1.25 * f32(sea_level);
 
-    // let saturated = saturate(h);
+    let surface_radius = f32((max_value - min_value) * h + min_value);
 
-    let expected_coord = f32((max_value - min_value) * h + min_value);
-
-    let block_depth = fastfloor_i(expected_coord - radius);
-
-    // if expected_coord < sea_level {
-    //     return 0;
-    // }else {
-    //     return 1;
-    // }
-
-    // return i32(floor(expected_coord - abs(coord))) + 2;
-
-    return TerrainShape(block_depth, saturate(h) * 100.0, point);
-
-    // 
-    //
-    // let erosion_delta: f32 = 0.01;
-    // var erosion: f32 = 0.0;
-    //
-    // while iterations > 0 {
-    //     let iteration = f32(iterations);
-    //
-    //     erosion += abs(noise(
-    //         f32(coords_f32.x + 867.0) * (erosion_delta / f32(iteration)),
-    //         f32(coords_f32.y - 530.0) * (erosion_delta / f32(iteration)),
-    //         f32(coords_f32.z + 9000.0) * (erosion_delta / f32(iteration)),
-    //     )) * iteration;
-    //
-    //     iterations -= 1;
-    // }
-    //
-    // erosion = calculate_erosion(erosion);
-    //
-    // // change_rage = abs(change_rate);
-    //
-    // iterations = 5;
-    //
-    // // let amplitude_delta = f32(0.01);
-    // // var amplitude: f32 = 0.0;
-    //
-    // 
-    //
-    // while iterations > 0 {
-    //     let iteration = f32(iterations);
-    //
-    //     amplitude += noise(
-    //         f32(coords_f32.x + 537.0) * (amplitude_delta / f32(iteration)),
-    //         f32(coords_f32.y - 1123.0) * (amplitude_delta / f32(iteration)),
-    //         f32(coords_f32.z + 1458.0) * (amplitude_delta / f32(iteration)),
-    //     ) * 10.0 * iteration;
-    //
-    //     iterations -= 1;
-    // }
-    //
-    // amplitude = abs(amplitude);
-    //
-    // iterations = 9;
-    // 
-    // // let amplitude = f32(9.0);
-    //
-    // let delta = f32(0.01);
-    // var depth: f32 = 0.0;
-    //
-    // while iterations > 0 {
-    //     let iteration = f32(iterations)
-    //     depth += noise(
-    //         f32(coords_f32.x) * (delta / f32(iteration)),
-    //         f32(coords_f32.y) * (delta / f32(iteration)),
-    //         f32(coords_f32.z) * (delta / f32(iteration)),
-    //     ) * amplitude * iteration;
-    //
-    //     iterations -= 1;
-    // }
-    //
-    // var coord: f32 = coords_f32.x;
-    // 
-    // let face = planet_face_relative(vec3(coords_f32.x, coords_f32.y, coords_f32.z));
-    //
-    // if face == BF_TOP || face == BF_BOTTOM {
-    //     coord = coords_f32.y;
-    // }
-    // else if face == BF_FRONT || face == BF_BACK {
-    //     coord = coords_f32.z;
-    // }
-    //
-    // let depth_here = f32(sea_level) + f32(depth);
-    //
-    // let block_depth = i32(floor(depth_here - abs(coord)));
-    //
-    // return block_depth;
+    return SurfaceShape(surface_radius, saturate(h) * 100.0, point);
 }
 
-fn calculate_biome_parameters(sample_point: vec3<f32>, elevation_percent: f32) -> u32 {
+/// Returns (temperature, humidity), each in [0, 100).
+fn calculate_climate(sample_point: vec3<f32>) -> vec2<f32> {
     // Random values I made up
     let humidity_seed: vec3<f32> = vec3(f32(630.0), f32(238.0), f32(129.0));
     let temperature_seed: vec3<f32> = vec3(f32(410.0), f32(378.0), f32(160.0));
@@ -410,8 +331,13 @@ fn calculate_biome_parameters(sample_point: vec3<f32>, elevation_percent: f32) -
     temperature = (max(min(temperature, f32(0.999)), f32(-1.0)) * 0.5 + 0.5) * 100.0;
     humidity = (max(min(humidity, f32(0.999)), f32(-1.0)) * 0.5 + 0.5) * 100.0;
 
-    let temperature_u32 = u32(temperature);
-    let humidity_u32 = u32(humidity);
+    return vec2(temperature, humidity);
+}
+
+/// Packs biome parameters (each in [0, 100]) into the format the CPU expects.
+fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32) -> u32 {
+    let temperature_u32 = u32(clamp(temperature, 0.0, 99.999));
+    let humidity_u32 = u32(clamp(humidity, 0.0, 99.999));
     let elevation_u32 = u32(clamp(elevation_percent, 0.0, 100.0));
 
     // You only need 7 bits to store a number from 0 to 100, but I like << 8 better.

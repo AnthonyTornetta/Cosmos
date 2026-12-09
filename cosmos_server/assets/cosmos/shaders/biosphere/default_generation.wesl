@@ -3,20 +3,45 @@ import package::cosmos::shaders::biosphere::generation_utils::{
     TerrainData,
     BF_BACK, BF_FRONT, BF_LEFT, BF_RIGHT, BF_TOP, BF_BOTTOM,
     planet_face_relative,
-    calculate_depth_at,
-    calculate_biome_parameters,
+    calculate_surface,
+    calculate_climate,
+    pack_biome_parameters,
+    fastfloor_i,
+    lp_radius,
 };
 
-fn default_generate(
+import package::cosmos::shaders::biosphere::surface_lattice::{
+    SurfaceNode,
+    sample_surface,
+};
+
+/// Evaluates the terrain surface in the direction of `surface_point` (a point on the sea-level surface).
+///
+/// Runs once per surface lattice node, not once per voxel.
+fn default_generate_surface(
     param: GenerationParams,
+    surface_point: vec3<f32>,
+) -> SurfaceNode {
+    let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y);
+    let climate = calculate_climate(shape.sample_point);
+    return SurfaceNode(shape.surface_radius, climate.x, climate.y, shape.elevation);
+}
+
+fn depth_at(param: GenerationParams, chunk: u32, p: vec3<f32>) -> i32 {
+    return fastfloor_i(sample_surface(param, chunk, p).surface_radius - lp_radius(p));
+}
+
+/// Turns the chunk's surface lattice into a voxel's depth below the surface and its biome parameters.
+fn default_generate_voxel(
+    param: GenerationParams,
+    chunk: u32,
     coords: vec4u
 ) -> TerrainData {
     let coords_f32: vec4<f32> = vec4(f32(coords.x), f32(coords.y), f32(coords.z), 0.0) * param.scale + param.chunk_coords;
     let coords_vec3 = vec3(coords_f32.x, coords_f32.y, coords_f32.z);
-    let sea_level = param.sea_level.y;
 
-    let terrain_shape = calculate_depth_at(coords_vec3, param.terrain_seed, sea_level);
-    var depth_here = terrain_shape.depth;
+    let surface = sample_surface(param, chunk, coords_vec3);
+    var depth_here = fastfloor_i(surface.surface_radius - lp_radius(coords_vec3));
 
     if depth_here >= 0 && depth_here < i32(10.0 * param.scale.x) {
         let face = planet_face_relative(coords_vec3);
@@ -53,7 +78,7 @@ fn default_generate(
         }
 
         let scale_f32 = vec3(param.scale.x, param.scale.y, param.scale.z);
-        let value_above = calculate_depth_at(coords_vec3 + delta * scale_f32, param.terrain_seed, sea_level).depth;
+        let value_above = depth_at(param, chunk, coords_vec3 + delta * scale_f32);
         if value_above < 0 {
             depth_here = 0;
         } else if depth_here == 0 {
@@ -63,7 +88,7 @@ fn default_generate(
 
     var biome_data = 0u;
     if depth_here >= 0 {
-        biome_data = calculate_biome_parameters(terrain_shape.sample_point, terrain_shape.elevation);
+        biome_data = pack_biome_parameters(surface.temperature, surface.humidity, surface.elevation);
     }
 
     return TerrainData(depth_here, biome_data);

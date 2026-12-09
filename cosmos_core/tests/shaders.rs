@@ -103,18 +103,18 @@ fn material_and_terrain_shaders_compile_with_bevy_020() {
                 source = source.replace(
                     "// generate_imports",
                     r#"
-import package::cosmos::shaders::biosphere::biospheres::grass::generate as generate_0;
-import package::cosmos::shaders::biosphere::biospheres::ice::generate as generate_1;
-import package::cosmos::shaders::biosphere::biospheres::molten::generate as generate_2;
+import package::cosmos::shaders::biosphere::biospheres::grass::generate_surface as generate_surface_0;
+import package::cosmos::shaders::biosphere::biospheres::ice::generate_surface as generate_surface_1;
+import package::cosmos::shaders::biosphere::biospheres::molten::generate_surface as generate_surface_2;
 "#,
                 );
                 source = source.replace(
                     "// generate_biosphere_switch",
                     r#"
 switch param.biosphere_id.x {
-    case 0u: { values[idx] = generate_0(param, coords); }
-    case 1u: { values[idx] = generate_1(param, coords); }
-    case 2u: { values[idx] = generate_2(param, coords); }
+    case 0u: { columns[idx] = generate_surface_0(param, surface_point); }
+    case 1u: { columns[idx] = generate_surface_1(param, surface_point); }
+    case 2u: { columns[idx] = generate_surface_2(param, surface_point); }
     default: { break; }
 }
 "#,

@@ -37,12 +37,12 @@ fn assemble_shaders(mut commands: Commands, registered_biospheres: Res<Registry<
 
         let shader_path = format!("{mod_id}/shaders/biosphere/biospheres/{biosphere_name}.wesl");
         let module_path = shader_path.trim_end_matches(".wesl").replace('/', "::");
-        import_text.push_str(&format!("import package::{module_path}::generate as generate_{num};\n"));
+        import_text.push_str(&format!("import package::{module_path}::generate_surface as generate_surface_{num};\n"));
         biospheres_to_find.insert(shader_path);
 
         biosphere_switch_text.push_str(&format!(
             "        case {num}u: {{
-            values[idx] = generate_{num}(param, coords);
+            columns[idx] = generate_surface_{num}(param, surface_point);
             break;
         }}\n"
         ));
