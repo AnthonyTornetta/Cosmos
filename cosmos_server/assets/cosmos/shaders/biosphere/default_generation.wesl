@@ -3,11 +3,14 @@ import package::cosmos::shaders::biosphere::generation_utils::{
     TerrainData,
     BF_BACK, BF_FRONT, BF_LEFT, BF_RIGHT, BF_TOP, BF_BOTTOM,
     planet_face_relative,
-    calculate_surface,
     calculate_climate,
     pack_biome_parameters,
     fastfloor_i,
     lp_radius,
+};
+
+import package::cosmos::shaders::biosphere::terrain::{
+    calculate_surface,
 };
 
 import package::cosmos::shaders::biosphere::surface_lattice::{

@@ -74,72 +74,7 @@ fn saturate(v: f32) -> f32 {
     return clamp(v, f32(0.0), f32(1.0));
 }
 
-fn calculate_continentalness(noise: f32) -> f32 {
-    // Favor connected continental interiors over archipelagos. The bias joins
-    // nearby above-sea-level regions without changing the coastline profile.
-    let land_biased_noise = saturate(noise + 0.025);
-
-    let y: f32 = 0.02
-    + 0.30 * smoothstep(0.395, 0.515, land_biased_noise) // gradual increase
-    + 0.16 * smoothstep(0.515, 0.525, land_biased_noise) // sharp step
-    + 0.10 * smoothstep(0.527, 0.550, land_biased_noise) // smooth step up to land
-    + 0.42 * smoothstep(0.550, 0.600, land_biased_noise); // smooth step up to land
-
-    return saturate(y);
-}
-
-fn gauss(m: f32, s: f32, noise: f32) -> f32 {
-    let z = (noise - m) / s;
-    return exp(-(z * z));
-}
-
-fn calculate_erosion(noise: f32) -> f32 {
-    // Only the upper part of the noise range should create lightly eroded
-    // mountain regions; most continental interiors remain lowlands.
-    return 1.0 - smoothstep(0.45, 0.72, noise);
-}
-
-fn calculate_peaks_and_valleys(noise: f32) -> f32 {
-    // Turn a broad portion of the noise field into mountain regions. Cubing
-    // only the positive half made isolated noise maxima into narrow needles.
-    return smoothstep(0.55, 0.78, noise);
-}
-
-fn calculate_ridged(noise: f32) -> f32 {
-    let centered = noise * 2.0 - 1.0;
-    return saturate(1.0 - abs(centered));
-}
-
-/// fractal brownian motion
-/// 
-/// - n = Number of layers the noise will have (a decent value is typically 5)
-fn fbm(p: vec3<f32>, n: i32) -> f32 {
-    var a: f32 = 0.5;
-    var f: f32 = 1.0;
-    var sum: f32 = 0.0;
-    var norm: f32 = 0.0;
-    for (var i: i32 = 0; i < n; i++) {
-        sum += a * (0.5 + 0.5 * noise(p.x * f, p.y * f, p.z * f));
-        norm += a;
-        // Classic simplex has more high-frequency energy than the previous
-        // OpenSimplex evaluator. A lower gain and lacunarity keep successive
-        // octaves from producing voxel-scale spikes and stair-stepping.
-        a *= 0.4;
-        f *= 1.8;
-    }
-    return sum / norm; // ~0..1
-}
-
 const PLANET_SHAPE_POWER: f32 = 10.0;
-
-struct SurfaceShape {
-    /// Distance (in blocks, measured with `lp_radius`) from the planet's center to the terrain surface in this direction.
-    surface_radius: f32,
-    /// Height of the terrain as a percentage in [0, 100].
-    elevation: f32,
-    /// The seeded noise-domain point this direction was sampled at.
-    sample_point: vec3<f32>,
-}
 
 // Keep this calculation in sync with Planet::surface_distance in
 // cosmos_core/src/structure/planet/mod.rs so CPU ocean fill follows this field.
@@ -155,18 +90,12 @@ fn lp_radius(point: vec3<f32>) -> f32 {
     let fourth = squared * squared;
     let tenth = fourth * fourth * squared;
 
-    // Approximate sum^(1/10) over sum is [1, 3].
+    // sum^(1/10) for sum in [1, 3], matching `Planet::surface_distance` on the CPU exactly. This
+    // uses exp2/log2 because pow() has crashed RADV's shader compiler with a cold Mesa cache. A
+    // polynomial approximation used to be here, but it was up to 0.2% off (13 blocks on the
+    // largest planets near cube edges), so water and terrain disagreed about where sea level was.
     let sum = tenth.x + tenth.y + tenth.z;
-    let t = sum - 1.0;
-    let root = 1.0 + t * (0.08548534 - 0.01371188 * t);
-
-    return max_component * root;
-
-    // This crashes on first compilation on my hardware for some reason, so don't use this, instead use the jankery above
-    // return max_component * pow(
-    //      tenth.x + tenth.y + tenth.z,
-    //      1.0 / PLANET_SHAPE_POWER
-    // );
+    return max_component * exp2(log2(sum) * (1.0 / PLANET_SHAPE_POWER));
 }
 
 fn hash_seed(value: u32) -> u32 {
@@ -190,125 +119,6 @@ fn terrain_seed_offset(seed: vec4<u32>) -> vec3<f32> {
         f32(y & 0x000fffffu),
         f32(z & 0x000fffffu),
     ) * 0.125;
-}
-
-/// Calculates the terrain surface for a direction from the planet's center.
-///
-/// `surface_point` must lie on the `lp_radius(p) == sea_level` surface (a direction scaled so
-/// that its `lp_radius` equals the sea level). The result only depends on direction, so it can be
-/// sampled on a 2D lattice and interpolated rather than evaluated for every voxel.
-fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32) -> SurfaceShape {
-    let default_iterations = 4;
-
-    let point = terrain_seed_offset(seed) + surface_point;
-
-    // Domain warp makes things look natural
-    let warp_frequency: f32 = 0.07;
-    let warp = vec3(0.0, 0.0, 0.0);
-    // let warp = vec3<f32>(
-    //     fbm(point * warp_frequency, default_iterations), 
-    //     fbm(point * warp_frequency + vec3<f32>(17.0, 9.0, 27.0), default_iterations), 
-    //     fbm(point * warp_frequency - vec3<f32>(12.0, 56.0, 35.0), default_iterations)
-    // ) - vec3<f32>(0.5);
-
-    let p = warp + point;
-
-    // Continental outlines should change much more slowly than local terrain.
-    // Three octaves retain coastline detail without breaking land into a sponge.
-    let continental = calculate_continentalness(fbm(p * 0.0004, 3));
-    let erosion = calculate_erosion(fbm(p * 0.0015, default_iterations));
-    // Keep mountain-scale noise broad. Giving this fewer octaves prevents the
-    // final octave from reaching close to voxel-scale frequencies.
-    let peaks = calculate_peaks_and_valleys(fbm(p * 0.0012, 3));
-    let ridge = calculate_ridged(fbm(p * 0.0015, 3));
-
-    // Coastlines settle at sea level before lowland and mountain relief is added.
-    let sea_level_percent = f32(0.5);
-    let coast = smoothstep(0.45, 0.68, continental);
-    let inland = smoothstep(0.58, 0.85, continental);
-    let deep_inland = smoothstep(0.68, 0.92, continental);
-    // Divide continents into broad plains, rolling uplands, and rugged belts
-    // instead of layering the same amount of relief over all land.
-    let landform = fbm(p * 0.00025, 2);
-    let uplands = smoothstep(0.46, 0.66, landform);
-    let plateau_region = deep_inland * smoothstep(0.68, 0.82, landform);
-    // Sparse low-frequency maxima become broad interior drainage basins. Bias
-    // them toward plains so they do not erase the identity of mountain belts.
-    let basin_noise = fbm((p + vec3<f32>(193.0, -71.0, 317.0)) * 0.00065, 2);
-    let basin_core = smoothstep(0.68, 0.82, basin_noise);
-    let basin_lowland_bias = mix(1.0, 0.35, uplands);
-    let basin_mask = deep_inland * basin_lowland_bias * basin_core;
-    // Avoid pow() here: RADV has crashed while compiling otherwise-valid pow
-    // expressions when the Mesa shader cache is cold or disabled.
-    let lightly_eroded = 1.0 - erosion;
-    let mountain_mask = deep_inland * uplands * lightly_eroded * lightly_eroded;
-
-    // Compose height
-    let surface_detail = fbm(p * 0.003, default_iterations);
-    let signed_detail = surface_detail * 2.0 - 1.0;
-    let ocean_floor = sea_level_percent / 2.0 + 0.03 * surface_detail;
-    var h = mix(ocean_floor, sea_level_percent, coast);
-
-    // Preserve the old average lowland elevation, but let the macro landform
-    // field decide whether local detail produces plains or rolling hills.
-    h += inland * (0.014 + 0.012 * deep_inland);
-
-    let hill_strength = mix(0.006, 0.045, uplands);
-    h += inland * signed_detail * hill_strength;
-
-    // Occasionally lift deep inland regions toward a broad, gently varied top.
-    // The smooth regional mask creates an escarpment without a hard height step.
-    let plateau_top = 0.60 + 0.012 * signed_detail;
-    h = mix(h, max(h, plateau_top), plateau_region * 0.9);
-
-    // Turn the broad ridged field into connected mountain chains. Peaks vary
-    // their height, while upland zoning keeps ranges out of broad plains.
-    let range_mask = deep_inland * uplands * smoothstep(0.55, 0.78, ridge);
-    h += range_mask * (0.025 + 0.075 * peaks);
-
-    // Mountains are limited to deep, lightly eroded continental interiors.
-    h += mountain_mask * (0.035 + 0.16 * peaks * (0.55 + 0.45 * ridge));
-
-    // Carve the basin after composing positive relief. Lowland basin cores can
-    // cross below h = 0.5, allowing the existing sea-level fill to form lakes.
-    h -= basin_mask * (0.025 + 0.055 * basin_core);
-
-    // Trace sparse, winding channels along a broad noise contour. A finer
-    // contour borrowed from surface detail adds short tributaries near the main
-    // channel without paying for a second river noise field.
-    let river_noise = fbm((p + vec3<f32>(-421.0, 173.0, 89.0)) * 0.00075, 2);
-    let distance_to_main = abs(river_noise - 0.5);
-    let main_channel = 1.0 - smoothstep(0.010, 0.030, distance_to_main);
-    let tributary_reach = 1.0 - smoothstep(0.035, 0.120, distance_to_main);
-    let tributary_channel =
-        (1.0 - smoothstep(0.008, 0.021, abs(surface_detail - 0.5)))
-        * tributary_reach;
-    let raw_river_channel = max(main_channel, tributary_channel * 0.72);
-    // Rivers can cross uplands, but broad plains receive the most continuous
-    // channels. Fading through the coastal shelf lets them meet the ocean.
-    let river_region = smoothstep(0.48, 0.74, continental) * mix(1.0, 0.58, uplands);
-    let river_channel = raw_river_channel * river_region;
-    // Pull strong lowland channel cores just below global sea level. Keeping
-    // this entirely in the height field means the client LOD mesh and server
-    // voxels agree without any server-only water marker. Partial channel masks
-    // form smooth banks; upland channels fade before becoming huge trenches.
-    let river_carve = smoothstep(0.32, 0.68, river_channel);
-    let river_bed_h = sea_level_percent - 0.002 - 0.003 * main_channel;
-    h = mix(h, min(h, river_bed_h), river_carve);
-    //
-    // // Micro detail everywhere on land
-    // h += inland * (0.005 * (fbm(p * 0.00008, default_iterations) - 0.5));
-
-    // Scale everything:
-
-    // h = continental;
-
-    let min_value: f32 = 0.75 * f32(sea_level);
-    let max_value: f32 = 1.25 * f32(sea_level);
-
-    let surface_radius = f32((max_value - min_value) * h + min_value);
-
-    return SurfaceShape(surface_radius, saturate(h) * 100.0, point);
 }
 
 /// Returns (temperature, humidity), each in [0, 100).
@@ -349,6 +159,14 @@ fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32
 // Stolen from: https://github.com/Mapet13/opensimplex_noise_rust/blob/master/src/open_simplex_noise_3d.rs#L40
 
 // STRETCH SHOULD BE NEGATIVE, but the compiler crashes whenever I make this negative. I don't know why.
+/// Squared radius of each simplex corner's influence.
+///
+/// Must be at most 0.5: only the 4 corners of the containing simplex are summed, and a larger
+/// radius would reach points outside that simplex, leaving small jumps along every simplex face.
+const SIMPLEX_RADIUS_SQUARED: f32 = 0.5;
+/// Scales samples to about [-1, 1] for the length-sqrt(153) gradient vectors (measured: peak 0.97).
+const SIMPLEX_NORMALIZATION: f32 = 8.6;
+
 fn extrapolate(grid: vec3<f32>, delta: vec3<f32>) -> f32 {
     let point = grad_table[get_grad_table_index(grid)];
 
@@ -356,7 +174,7 @@ fn extrapolate(grid: vec3<f32>, delta: vec3<f32>) -> f32 {
 }
 
 fn simplex_contribution(cell: vec3<f32>, delta: vec3<f32>) -> f32 {
-    let attenuation = max(0.0, 0.6 - dot(delta, delta));
+    let attenuation = max(0.0, SIMPLEX_RADIUS_SQUARED - dot(delta, delta));
     let attenuation_squared = attenuation * attenuation;
 
     return attenuation_squared * attenuation_squared * extrapolate(cell, delta);
@@ -365,9 +183,6 @@ fn simplex_contribution(cell: vec3<f32>, delta: vec3<f32>) -> f32 {
 fn noise(x: f32, y: f32, z: f32) -> f32 {
     const F3: f32 = 0.3333333333333333;
     const G3: f32 = 0.1666666666666667;
-    // Calibrated for the existing length-sqrt(153) gradient vectors so the
-    // resulting samples remain approximately within [-1, 1].
-    const SIMPLEX_NORMALIZATION: f32 = 3.3;
 
     let input = vec3<f32>(x, y, z);
     let skew = (input.x + input.y + input.z) * F3;
@@ -392,6 +207,51 @@ fn noise(x: f32, y: f32, z: f32) -> f32 {
         + simplex_contribution(cell + i1, x1)
         + simplex_contribution(cell + i2, x2)
         + simplex_contribution(cell + vec3<f32>(1.0), x3)
+    );
+}
+
+fn simplex_contribution_d(cell: vec3<f32>, delta: vec3<f32>) -> vec4<f32> {
+    let t = SIMPLEX_RADIUS_SQUARED - dot(delta, delta);
+    if t <= 0.0 {
+        return vec4(0.0);
+    }
+
+    let gradient = grad_table[get_grad_table_index(cell)];
+    let g_dot_d = dot(gradient, delta);
+    let t2 = t * t;
+    let t4 = t2 * t2;
+
+    // d/d(delta) of t^4 * (g . delta) = t^4 * g - 8 * t^3 * (g . delta) * delta
+    return vec4(t4 * g_dot_d, t4 * gradient - 8.0 * t2 * t * g_dot_d * delta);
+}
+
+/// Same noise as `noise`, plus its analytic gradient.
+///
+/// Returns `vec4(value, d/dx, d/dy, d/dz)`. The value is in about [-1, 1].
+fn noise_d(input: vec3<f32>) -> vec4<f32> {
+    const F3: f32 = 0.3333333333333333;
+    const G3: f32 = 0.1666666666666667;
+
+    let skew = (input.x + input.y + input.z) * F3;
+    let cell = floor(input + vec3<f32>(skew));
+
+    let unskew = (cell.x + cell.y + cell.z) * G3;
+    let x0 = input - cell + vec3<f32>(unskew);
+
+    let greater = step(x0.yzx, x0.xyz);
+    let lesser = vec3<f32>(1.0) - greater;
+    let i1 = min(greater.xyz, lesser.zxy);
+    let i2 = max(greater.xyz, lesser.zxy);
+
+    let x1 = x0 - i1 + vec3<f32>(G3);
+    let x2 = x0 - i2 + vec3<f32>(2.0 * G3);
+    let x3 = x0 - vec3<f32>(1.0) + vec3<f32>(3.0 * G3);
+
+    return SIMPLEX_NORMALIZATION * (
+        simplex_contribution_d(cell, x0)
+        + simplex_contribution_d(cell + i1, x1)
+        + simplex_contribution_d(cell + i2, x2)
+        + simplex_contribution_d(cell + vec3<f32>(1.0), x3)
     );
 }
 
