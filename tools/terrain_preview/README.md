@@ -44,6 +44,10 @@ near cube edges and corners.
 
 `planet` also prints where the highest point is, in a form you can pass to `patch` or `slice`.
 
+- `patch-check`: runs the game's `surface_patches.wesl`, which clients use to draw planets from
+  afar, with buffers bound the way the client binds them. It compares 64 random patches against
+  the preview shader and fails if they differ by 0.5 blocks or more.
+
 ## Options for every command
 
 - `--biosphere=grass`: any file name in `biospheres/`
@@ -60,3 +64,4 @@ These values are copied from the game:
 - `GenerationParams`, from `terrain_generation.rs`
 - the permutation table and gradient table, from `biosphere_generation.rs` and `terrain_generation.rs`
 - the biosphere switch, from `shader_assembler.rs`
+- `PATCH_NODES` and `MAX_PATCHES`, from `cosmos_client/src/structure/planet/surface/worker.rs`

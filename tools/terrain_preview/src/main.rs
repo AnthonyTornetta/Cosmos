@@ -9,7 +9,7 @@ mod shaders;
 
 use std::{collections::HashMap, path::PathBuf, time::Instant};
 
-use gpu::{Gpu, GenerationParams, SurfaceNode};
+use gpu::{GenerationParams, Gpu, SurfaceNode};
 use render::face_direction;
 
 /// Every biosphere currently uses this sea level (see `register_biosphere` calls on the server).
@@ -135,6 +135,7 @@ fn main() {
         "planet" => planet_command(&args, &gpu, &planet, &out_dir),
         "patch" => patch_command(&args, &gpu, &planet, &out_dir),
         "slice" => slice_command(&args, &gpu, &planet, &out_dir),
+        "patch-check" => patch_check_command(&gpu, &planet),
         other => panic!("Unknown command `{other}`. Run with `help` for usage."),
     }
 }
@@ -146,7 +147,10 @@ fn planet_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::
     let faces: Vec<Vec<SurfaceNode>> = (0..6)
         .map(|face| gpu.preview_surface(planet.params([0.0; 3], 1.0), face, [-1.0, -1.0], 2.0, res))
         .collect();
-    println!("Sampled 6 x {res}^2 surface directions in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "Sampled 6 x {res}^2 surface directions in {:.0} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
 
     // Where the highest point is, as arguments for `patch` and `slice`.
     let (face, idx, highest) = faces
@@ -204,7 +208,10 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         span_c,
         res,
     );
-    println!("Sampled {res}^2 surface directions in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "Sampled {res}^2 surface directions in {:.0} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
 
     let heights: Vec<f32> = nodes.iter().map(|n| n.surface_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
@@ -245,7 +252,10 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     // The surface at the slice's center, so the slice straddles it.
     let center = gpu.preview_surface(planet.params([0.0; 3], 1.0), face, [cu, cv], 0.0, 1)[0];
     let center_dir = face_direction(face, [cu, cv]);
-    println!("Surface at the slice's center: {:.0} blocks above sea level", center.surface_radius - planet.sea_level);
+    println!(
+        "Surface at the slice's center: {:.0} blocks above sea level",
+        center.surface_radius - planet.sea_level
+    );
     let center_radius = center.surface_radius;
     // Horizontal spacing: how far apart neighboring directions are at the surface, in face coordinates.
     let center_point = center_dir.map(|d| d * center_radius / render::lp_radius(center_dir));
@@ -296,12 +306,20 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         let id = chunk_ids[&chunk_key(*v)];
         let local: [usize; 3] = std::array::from_fn(|k| (((v[k] - chunks[id][k]) / scale).round() as usize).min(n - 1));
         let value = values[id * n * n * n + local[2] * n * n + local[1] * n + local[0]];
-        cells.push(render::SliceCell::from_depth(value.depth, render::lp_radius(*v) <= planet.sea_level));
+        cells.push(render::SliceCell::from_depth(
+            value.depth,
+            render::lp_radius(*v) <= planet.sea_level,
+        ));
         chunk_of.push(id);
     }
 
     if args.get("check", 0) == 1 {
-        check_slice(gpu, planet, &voxels, &cells_depths(&voxels, &chunk_ids, &chunks, &values, scale, half, size));
+        check_slice(
+            gpu,
+            planet,
+            &voxels,
+            &cells_depths(&voxels, &chunk_ids, &chunks, &values, scale, half, size),
+        );
     }
 
     let image = render::slice(&cells, &chunk_of, width, height, pixel);
@@ -368,4 +386,52 @@ fn check_slice(gpu: &Gpu, planet: &Planet, voxels: &[[f32; 3]], depths: &[i32]) 
     for (world, depth, expected) in bad.iter().take(10) {
         println!("  voxel {world:?}: depth {depth}, expected {expected}");
     }
+}
+
+/// Checks the game's surface patch shader (used by clients to draw planets from afar) against
+/// the preview shader, for random patches on every face.
+fn patch_check_command(gpu: &Gpu, planet: &Planet) {
+    use gpu::{MAX_PATCHES, PATCH_NODES, PatchParams};
+
+    let mut state = 12345u64;
+    let mut random = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+
+    let patches: Vec<PatchParams> = (0..MAX_PATCHES)
+        .map(|i| {
+            let level = (i % 6) as i32;
+            let spacing = 2.0 / 2f32.powi(level) / 32.0;
+            PatchParams {
+                generation: planet.params([0.0; 3], 1.0),
+                region: [random() * 2.0 - 1.0, random() * 2.0 - 1.0, spacing, 0.0],
+                face: [(i % 6) as u32; 4],
+            }
+        })
+        .collect();
+    let nodes = gpu.game_patches(&patches);
+
+    let mut worst = 0.0f32;
+    for (i, patch) in patches.iter().enumerate() {
+        // The preview shader samples pixel centers, so shift its region by half a node.
+        let spacing = patch.region[2];
+        let expected = gpu.preview_surface(
+            patch.generation,
+            patch.face[0],
+            [patch.region[0] - spacing / 2.0, patch.region[1] - spacing / 2.0],
+            spacing * PATCH_NODES as f32,
+            PATCH_NODES as u32,
+        );
+        let got = &nodes[i * PATCH_NODES * PATCH_NODES..(i + 1) * PATCH_NODES * PATCH_NODES];
+        for (a, b) in got.iter().zip(&expected) {
+            worst = worst.max((a.surface_radius - b.surface_radius).abs());
+        }
+    }
+    println!(
+        "patch-check: {} patches x {} nodes; largest surface difference vs the preview shader: {worst:.4} blocks",
+        patches.len(),
+        PATCH_NODES * PATCH_NODES
+    );
+    assert!(worst < 0.5, "surface_patches.wesl disagrees with the preview shader");
 }

@@ -15,6 +15,8 @@ pub struct CompiledShaders {
     pub game: String,
     /// A single pass that evaluates a biosphere's surface for a grid of directions.
     pub preview: String,
+    /// The game's surface patch shader (`surface_patches.wesl`), which clients use to draw planets from afar.
+    pub patches: String,
     /// Biosphere names, indexed by the id used in `GenerationParams::biosphere_id`.
     pub biospheres: Vec<String>,
 }
@@ -125,6 +127,13 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
         .replace("// generate_biosphere_switch", &switch);
     fs::write(root.join("game_main.wesl"), game_main).unwrap();
 
+    let patches_text = fs::read_to_string(biosphere_root.join("surface_patches.wesl")).unwrap();
+    let (imports, switch) = biosphere_switch(&biospheres, "patch_nodes[idx]");
+    let game_patches = patches_text
+        .replace("// generate_imports", &imports)
+        .replace("// generate_biosphere_switch", &switch);
+    fs::write(root.join("game_patches.wesl"), game_patches).unwrap();
+
     let (imports, switch) = biosphere_switch(&biospheres, "preview[idx]");
     let preview_main = PREVIEW_MAIN
         .replace("// generate_imports", &imports)
@@ -134,6 +143,7 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
     CompiledShaders {
         game: compile_module(&root, "game_main"),
         preview: compile_module(&root, "preview_main"),
+        patches: compile_module(&root, "game_patches"),
         biospheres,
     }
 }

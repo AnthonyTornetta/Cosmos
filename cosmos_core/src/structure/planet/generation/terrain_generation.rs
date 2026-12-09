@@ -182,37 +182,38 @@ impl PlanetTerrainSeed {
     }
 }
 
+/// Gradient vectors used by the terrain shaders' simplex noise.
+pub const GRAD_TABLE: [Vec3; 24] = [
+    Vec3::new(-11.0, 4.0, 4.0),
+    Vec3::new(-4.0, 11.0, 4.0),
+    Vec3::new(-4.0, 4.0, 11.0),
+    Vec3::new(11.0, 4.0, 4.0),
+    Vec3::new(4.0, 11.0, 4.0),
+    Vec3::new(4.0, 4.0, 11.0),
+    Vec3::new(-11.0, -4.0, 4.0),
+    Vec3::new(-4.0, -11.0, 4.0),
+    Vec3::new(-4.0, -4.0, 11.0),
+    Vec3::new(11.0, -4.0, 4.0),
+    Vec3::new(4.0, -11.0, 4.0),
+    Vec3::new(4.0, -4.0, 11.0),
+    Vec3::new(-11.0, 4.0, -4.0),
+    Vec3::new(-4.0, 11.0, -4.0),
+    Vec3::new(-4.0, 4.0, -11.0),
+    Vec3::new(11.0, 4.0, -4.0),
+    Vec3::new(4.0, 11.0, -4.0),
+    Vec3::new(4.0, 4.0, -11.0),
+    Vec3::new(-11.0, -4.0, -4.0),
+    Vec3::new(-4.0, -11.0, -4.0),
+    Vec3::new(-4.0, -4.0, -11.0),
+    Vec3::new(11.0, -4.0, -4.0),
+    Vec3::new(4.0, -11.0, -4.0),
+    Vec3::new(4.0, -4.0, -11.0),
+];
+
 impl ComputeWorker for BiosphereShaderWorker {
     fn build(world: &mut bevy::prelude::World) -> AppComputeWorker<Self> {
         assert!((DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
         assert!((SURFACE_LATTICE_DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
-
-        const GRAD_TABLE: [Vec3; 24] = [
-            Vec3::new(-11.0, 4.0, 4.0),
-            Vec3::new(-4.0, 11.0, 4.0),
-            Vec3::new(-4.0, 4.0, 11.0),
-            Vec3::new(11.0, 4.0, 4.0),
-            Vec3::new(4.0, 11.0, 4.0),
-            Vec3::new(4.0, 4.0, 11.0),
-            Vec3::new(-11.0, -4.0, 4.0),
-            Vec3::new(-4.0, -11.0, 4.0),
-            Vec3::new(-4.0, -4.0, 11.0),
-            Vec3::new(11.0, -4.0, 4.0),
-            Vec3::new(4.0, -11.0, 4.0),
-            Vec3::new(4.0, -4.0, 11.0),
-            Vec3::new(-11.0, 4.0, -4.0),
-            Vec3::new(-4.0, 11.0, -4.0),
-            Vec3::new(-4.0, 4.0, -11.0),
-            Vec3::new(11.0, 4.0, -4.0),
-            Vec3::new(4.0, 11.0, -4.0),
-            Vec3::new(4.0, 4.0, -11.0),
-            Vec3::new(-11.0, -4.0, -4.0),
-            Vec3::new(-4.0, -11.0, -4.0),
-            Vec3::new(-4.0, -4.0, -11.0),
-            Vec3::new(11.0, -4.0, -4.0),
-            Vec3::new(4.0, -11.0, -4.0),
-            Vec3::new(4.0, -4.0, -11.0),
-        ];
 
         AppComputeWorkerBuilder::new(world)
             .one_shot()

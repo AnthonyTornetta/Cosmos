@@ -98,6 +98,19 @@ const GRAD_TABLE: [[f32; 4]; 24] = [
     [4.0, -4.0, -11.0, 0.0],
 ];
 
+/// Must match `PATCH_NODES` / `MAX_PATCHES` in `surface_patches.wesl`.
+pub const PATCH_NODES: usize = 35;
+pub const MAX_PATCHES: usize = 64;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+/// Mirrors `PatchParams` in `surface_patches.wesl`.
+pub struct PatchParams {
+    pub generation: GenerationParams,
+    pub region: [f32; 4],
+    pub face: [u32; 4],
+}
+
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -113,6 +126,12 @@ pub struct Gpu {
 
     preview_pipeline: wgpu::ComputePipeline,
     preview_layout: wgpu::BindGroupLayout,
+
+    patch_pipeline: wgpu::ComputePipeline,
+    patch_bind_group: wgpu::BindGroup,
+    patch_params: wgpu::Buffer,
+    patch_count: wgpu::Buffer,
+    patch_nodes: wgpu::Buffer,
 }
 
 impl Gpu {
@@ -156,7 +175,14 @@ impl Gpu {
         });
         // Like bevy_app_compute: each buffer's binding is its index here, checked against the layout
         // wgpu derives from each entry point.
-        let bindings = [&permutation_table, &game_params, &game_chunk_count, &game_values, &grad_table, &columns];
+        let bindings = [
+            &permutation_table,
+            &game_params,
+            &game_chunk_count,
+            &game_values,
+            &grad_table,
+            &columns,
+        ];
         let entries: Vec<_> = bindings
             .iter()
             .enumerate()
@@ -224,7 +250,46 @@ impl Gpu {
             cache: None,
         });
 
+        // The game's surface patch shader, bound like `SurfacePatchWorker` binds it.
+        let patch_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("patches"),
+            source: wgpu::ShaderSource::Wgsl(shaders.patches.as_str().into()),
+        });
+        let patch_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("patches"),
+            layout: None,
+            module: &patch_module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let patch_params = uniform(&vec![0u8; size_of::<PatchParams>() * MAX_PATCHES]);
+        let patch_count = uniform(&[0u8; 16]);
+        let patch_nodes = storage(
+            PATCH_NODES * PATCH_NODES * MAX_PATCHES * size_of::<SurfaceNode>(),
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        let patch_bindings = [&permutation_table, &patch_params, &patch_count, &patch_nodes, &grad_table];
+        let patch_entries: Vec<_> = patch_bindings
+            .iter()
+            .enumerate()
+            .map(|(i, b)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        let patch_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("patches"),
+            layout: &patch_pipeline.get_bind_group_layout(0),
+            entries: &patch_entries,
+        });
+
         Self {
+            patch_pipeline,
+            patch_bind_group,
+            patch_params,
+            patch_count,
+            patch_nodes,
             device,
             queue,
             adapter_name,
@@ -249,7 +314,9 @@ impl Gpu {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, Some(size as u64));
         self.queue.submit([encoder.finish()]);
-        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("Failed to map buffer"));
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("Failed to map buffer"));
         self.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let data = bytemuck::cast_slice(&readback.slice(..).get_mapped_range().unwrap()).to_vec();
         readback.unmap();
@@ -342,5 +409,27 @@ impl Gpu {
             out.extend(values);
         }
         (out, gpu_ms)
+    }
+
+    /// Runs the game's `surface_patches.wesl` on up to `MAX_PATCHES` patches.
+    pub fn game_patches(&self, patches: &[PatchParams]) -> Vec<SurfaceNode> {
+        assert!(patches.len() <= MAX_PATCHES);
+        let mut padded = [PatchParams::default(); MAX_PATCHES];
+        padded[..patches.len()].copy_from_slice(patches);
+        self.queue.write_buffer(&self.patch_params, 0, bytemuck::cast_slice(&padded));
+        self.queue
+            .write_buffer(&self.patch_count, 0, bytemuck::cast_slice(&[patches.len() as u32, 0, 0, 0]));
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.patch_pipeline);
+            pass.set_bind_group(0, &self.patch_bind_group, &[]);
+            pass.dispatch_workgroups((PATCH_NODES * PATCH_NODES * MAX_PATCHES).div_ceil(WORKGROUP_SIZE) as u32, 1, 1);
+        }
+        self.queue.submit([encoder.finish()]);
+        self.read_back(
+            &self.patch_nodes,
+            patches.len() * PATCH_NODES * PATCH_NODES * size_of::<SurfaceNode>(),
+        )
     }
 }

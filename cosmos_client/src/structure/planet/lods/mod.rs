@@ -35,10 +35,16 @@ use cosmos_core::{netty::client::LocalPlayer, structure::planet::biosphere::Bios
 use futures_lite::future;
 use rayon::prelude::*;
 
+/// The largest LOD scale drawn with voxels. Farther than that, the planet's surface heightfield
+/// (`super::surface`) draws the terrain instead.
+pub(crate) const MAX_VOXEL_LOD_SCALE: CoordinateType = 8;
+
 #[derive(Debug, Default)]
 enum LodRequest {
     #[default]
     Same,
+    /// Nothing is drawn here with voxels (it's beyond [`MAX_VOXEL_LOD_SCALE`]).
+    Empty,
     Single,
     /// Breaks a single cube into 8 sub-cubes.
     ///
@@ -139,6 +145,13 @@ fn create_lod_request(
     let max_dist = diameter as UnboundCoordinateType;
 
     if !first && (rel_coords.x.abs() >= max_dist || rel_coords.y.abs() >= max_dist || rel_coords.z.abs() >= max_dist) {
+        if scale > MAX_VOXEL_LOD_SCALE {
+            return match current_lod {
+                None | Some(Lod::None) => LodRequest::Same,
+                _ => LodRequest::Empty,
+            };
+        }
+
         match current_lod {
             Some(Lod::Single(_, _)) => LodRequest::Same,
             _ => {
@@ -722,7 +735,7 @@ fn generate_chunk_from_gpu_data(
 
 fn is_still_working(lod_requst: &LodRequest) -> bool {
     match lod_requst {
-        LodRequest::Same | LodRequest::Done(_) => false,
+        LodRequest::Same | LodRequest::Empty | LodRequest::Done(_) => false,
         LodRequest::Single => true,
         LodRequest::Multi(c) => c.iter().any(is_still_working),
     }
@@ -746,6 +759,7 @@ fn propagate_changes(lod_requst: LodRequest, lod: &mut Lod) {
             }
         }
         LodRequest::Done(lod_chunk) => *lod = Lod::Single(lod_chunk, true),
+        LodRequest::Empty => *lod = Lod::None,
         LodRequest::Same => {}
     }
 }
@@ -782,6 +796,58 @@ fn recursively_change(lod_requst: &mut LodRequest, steps: &[usize], chunk: LodCh
     } else {
         panic!("Invalid state.");
     }
+}
+
+/// Planet-local boxes (min, max) where the voxel LOD draws terrain: every octree node at or below
+/// [`MAX_VOXEL_LOD_SCALE`] whose voxels have all been meshed. The surface heightfield stays out of
+/// these, so it keeps drawing an area until the voxels there are ready.
+///
+/// `chunk_dimensions` and `block_dimensions` are the planet's size in chunks and blocks.
+pub(crate) fn voxel_lod_coverage(lod: &Lod, chunk_dimensions: CoordinateType, block_dimensions: CoordinateType) -> Vec<(Vec3, Vec3)> {
+    // Child octants, in the order `Lod::Children` stores them (see `create_lod_request`).
+    const OCTANTS: [[CoordinateType; 3]; 8] = [
+        [0, 0, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 1, 1],
+        [1, 1, 1],
+        [1, 1, 0],
+    ];
+
+    /// Whether every voxel LOD node under `lod` has been generated and meshed.
+    fn meshed(lod: &Lod) -> bool {
+        match lod {
+            // Not generated yet (nodes this small are always generated eventually).
+            Lod::None => false,
+            Lod::Single(_, dirty) => !dirty,
+            Lod::Children(children) => children.iter().all(meshed),
+        }
+    }
+
+    fn visit(lod: &Lod, scale: CoordinateType, min: [CoordinateType; 3], half_planet: f32, out: &mut Vec<(Vec3, Vec3)>) {
+        if scale <= MAX_VOXEL_LOD_SCALE {
+            if !meshed(lod) {
+                return;
+            }
+            let size = (scale * CHUNK_DIMENSIONS) as f32;
+            let min = Vec3::new(min[0] as f32, min[1] as f32, min[2] as f32) - half_planet;
+            out.push((min, min + size));
+            return;
+        }
+        if let Lod::Children(children) = lod {
+            let half = scale * CHUNK_DIMENSIONS / 2;
+            for (child, octant) in children.iter().zip(OCTANTS) {
+                let child_min = [0, 1, 2].map(|k| min[k] + octant[k] * half);
+                visit(child, scale / 2, child_min, half_planet, out);
+            }
+        }
+    }
+
+    let mut out = vec![];
+    visit(lod, chunk_dimensions, [0, 0, 0], block_dimensions as f32 / 2.0, &mut out);
+    out
 }
 
 fn on_add_planet(mut commands: Commands, q_planets: Query<Entity, Added<Planet>>) {
@@ -946,5 +1012,69 @@ mod tests {
         let scaling = result.chunk.block_scale(water);
         assert_eq!(scaling.scaling_y, 0.25);
         assert_eq!(scaling.y_offset, -1.0);
+    }
+
+    #[test]
+    fn voxel_coverage_only_includes_nodes_at_or_below_the_voxel_cap() {
+        const NONE_LOD: Lod = Lod::None;
+        let meshed = || Lod::Single(Box::new(LodChunk::new()), false);
+        // A 64-chunk planet (2048 blocks): root scale 64 -> 32 -> 16 -> 8.
+        // Split the root, its child 6 (+x +y +z), and that child's child 0.
+        let mut scale_8: [Lod; 8] = std::array::from_fn(|_| meshed());
+        let mut scale_16 = [NONE_LOD; 8];
+        scale_16[0] = Lod::Children(Box::new(std::mem::replace(&mut scale_8, std::array::from_fn(|_| meshed()))));
+        let mut scale_32 = [NONE_LOD; 8];
+        scale_32[6] = Lod::Children(Box::new(scale_16));
+        let root = Lod::Children(Box::new(scale_32));
+
+        let coverage = voxel_lod_coverage(&root, 64, 2048);
+        assert_eq!(coverage.len(), 8);
+        // Child 6 of the root starts at block (1024, 1024, 1024); its child 0 too. Scale-8 nodes are 256 blocks.
+        let min = coverage.iter().fold(Vec3::splat(f32::MAX), |m, (a, _)| m.min(*a));
+        let max = coverage.iter().fold(Vec3::splat(f32::MIN), |m, (_, b)| m.max(*b));
+        assert_eq!(min, Vec3::splat(0.0));
+        assert_eq!(max, Vec3::splat(512.0));
+        assert!(coverage.iter().all(|(a, b)| *b - *a == Vec3::splat(256.0)));
+
+        // Nodes that still need meshing don't count yet.
+        let Lod::Children(mut root_children) = root else { unreachable!() };
+        let Lod::Children(scale_32_children) = &mut root_children[6] else {
+            unreachable!()
+        };
+        let Lod::Children(scale_16_children) = &mut scale_32_children[0] else {
+            unreachable!()
+        };
+        scale_16_children[3] = Lod::Single(Box::new(LodChunk::new()), true);
+        scale_16_children[5] = NONE_LOD;
+        assert_eq!(voxel_lod_coverage(&Lod::Children(root_children), 64, 2048).len(), 6);
+    }
+
+    #[test]
+    fn far_nodes_beyond_the_voxel_cap_are_left_empty() {
+        let structure = Structure::Dynamic(DynamicStructure::new(64));
+        let mut chunks = vec![];
+        // Player at the planet's center chunk: everything far away above scale 8 must not generate.
+        let request = create_lod_request(
+            64,
+            4,
+            UnboundChunkCoordinate::new(100, 100, 100),
+            true,
+            None,
+            &mut chunks,
+            &structure,
+            "cosmos:grass",
+            PlanetTerrainSeed::new(1),
+            Entity::PLACEHOLDER,
+            (BlockCoordinate::new(0, 0, 0), structure.block_dimensions()),
+            vec![],
+            &Registry::<Biosphere>::new("cosmos:biosphere"),
+        );
+        assert!(chunks.is_empty(), "no GPU work for nodes beyond the voxel cap");
+        match request {
+            // Nothing changes anywhere, so the whole request collapses to `Same`.
+            LodRequest::Same => {}
+            LodRequest::Multi(children) => assert!(children.iter().all(|c| matches!(c, LodRequest::Same))),
+            other => panic!("unexpected request {other:?}"),
+        }
     }
 }
