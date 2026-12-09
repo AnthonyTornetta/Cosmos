@@ -4,9 +4,6 @@ use std::{f32::consts::PI, fs::File, io::BufWriter, path::Path};
 
 use crate::gpu::SurfaceNode;
 
-/// Vertical exaggeration used for hillshading. 1.0 = true slopes.
-const SHADE_EXAGGERATION: f32 = 1.5;
-
 pub struct Image {
     width: usize,
     height: usize,
@@ -57,7 +54,11 @@ fn to_face_space(p: [f32; 3], axis: usize) -> [f32; 3] {
     }
 }
 
-fn normalize(v: [f32; 3]) -> [f32; 3] {
+pub fn length(v: [f32; 3]) -> f32 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+pub fn normalize(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     v.map(|x| x / l)
 }
@@ -99,18 +100,101 @@ pub fn height_color(h: f32) -> [f32; 3] {
     STOPS[STOPS.len() - 1].1
 }
 
-/// Hillshade factor from a height gradient (blocks per block), lit from the north-west.
-fn shade(gx: f32, gy: f32) -> f32 {
-    let n = normalize([-gx * SHADE_EXAGGERATION, -gy * SHADE_EXAGGERATION, 1.0]);
-    let light = normalize([-1.0, 1.0, 1.0]);
-    let lambert = (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]).max(0.0);
-    (0.3 + 0.7 * lambert / light[2]).clamp(0.15, 1.5)
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn shaded_color(h: f32, gx: f32, gy: f32) -> [f32; 3] {
-    let s = shade(gx, gy);
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
+    a.map(|x| x * s)
+}
+
+/// Mirrors `from_face_space` in `surface_lattice.wesl`. Faces are +X, -X, +Y, -Y, +Z, -Z.
+pub fn face_direction(face: u32, c: [f32; 2]) -> [f32; 3] {
+    let sign = if face % 2 == 0 { 1.0 } else { -1.0 };
+    match face / 2 {
+        0 => [sign, c[0], c[1]],
+        1 => [c[1], sign, c[0]],
+        _ => [c[0], c[1], sign],
+    }
+}
+
+/// "Up" as the game sees it at `p`: gravity and player alignment use the planet face, i.e. the
+/// axis of `p`'s largest component (`Planet::planet_face_relative`), not the curved surface.
+/// So near cube edges, the rounded surface is a real slope for a player.
+pub fn face_up(p: [f32; 3]) -> [f32; 3] {
+    let a = p.map(f32::abs);
+    let axis = if a[0] >= a[1] && a[0] >= a[2] {
+        0
+    } else if a[1] >= a[2] {
+        1
+    } else {
+        2
+    };
+    let mut up = [0.0; 3];
+    up[axis] = p[axis].signum();
+    up
+}
+
+/// Outward normal of the smooth rounded-cube surface (no terrain) through `p`: the gradient of `lp_radius`.
+pub fn base_up(p: [f32; 3]) -> [f32; 3] {
+    let m = p.map(f32::abs).into_iter().fold(0.0, f32::max);
+    normalize(p.map(|x| x.signum() * (x.abs() / m).powi(9)))
+}
+
+/// Which direction counts as "up" when shading slopes.
+#[derive(Clone, Copy)]
+pub enum Up {
+    /// The smooth rounded-cube surface: shading shows terrain relief only.
+    Surface,
+    /// The planet face axis, which is "up" for gravity and players in-game. Near cube edges, the
+    /// planet's own curvature shows as slopes, and shading flips where the face changes.
+    Face,
+}
+
+impl Up {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "surface" => Self::Surface,
+            "face" => Self::Face,
+            _ => panic!("--up must be `surface` or `face`, got `{s}`"),
+        }
+    }
+
+    fn at(self, p: [f32; 3]) -> [f32; 3] {
+        match self {
+            Self::Surface => base_up(p),
+            Self::Face => face_up(p),
+        }
+    }
+}
+
+/// Hillshade factor for a surface normal, lit from 45 degrees above the horizon relative to `up`.
+/// Flat ground (normal == up) gets 1.0.
+fn shade(normal: [f32; 3], up: [f32; 3]) -> f32 {
+    const LIGHT: [f32; 3] = [-0.55, 0.7, 0.45];
+    let mut horizontal = sub(LIGHT, scale(up, dot(LIGHT, up)));
+    if length(horizontal) < 1e-3 {
+        horizontal = sub([1.0, 0.0, 0.0], scale(up, up[0]));
+    }
+    let light = normalize(add_scaled(up, normalize(horizontal), 1.0));
+    let lambert = dot(normal, light).max(0.0);
+    (0.3 + 0.7 * lambert / dot(up, light)).clamp(0.15, 1.5)
+}
+
+fn shaded_color(h: f32, normal: [f32; 3], up: [f32; 3]) -> [f32; 3] {
+    let s = shade(normal, up);
     let s = if h < 0.0 { 0.8 + 0.2 * s } else { s };
     height_color(h).map(|c| c * s)
+}
+
+/// Unit normal of the surface through four neighbors, pointing away from the planet.
+fn normal_from(east: [f32; 3], west: [f32; 3], north: [f32; 3], south: [f32; 3], outward: [f32; 3]) -> [f32; 3] {
+    let n = normalize(cross(sub(east, west), sub(north, south)));
+    if dot(n, outward) < 0.0 { scale(n, -1.0) } else { n }
 }
 
 pub fn print_height_stats(heights: &[f32]) {
@@ -174,20 +258,36 @@ impl CubeHeights {
         top * (1.0 - ty) + bottom * ty
     }
 
-    /// Shaded color looking straight down at the surface in direction `dir`.
-    /// `step` is the angular size of one output pixel, used for the slope estimate.
+    /// Where the terrain surface actually is in direction `dir`: on the rounded cube
+    /// (`lp_radius == sea_level + height`), not on a sphere.
+    fn surface_point(&self, dir: [f32; 3]) -> [f32; 3] {
+        let h = self.sample(dir);
+        scale(dir, (self.sea_level + h) / lp_radius(dir))
+    }
+
+    /// Shaded color of the terrain in direction `dir`, with slopes measured on the real 3D
+    /// surface. `step` is the angular size of one output pixel.
     fn color(&self, dir: [f32; 3], step: f32) -> [f32; 3] {
         let n = normalize(dir);
         let reference = if n[1].abs() > 0.99 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
         let east = normalize(cross(reference, n));
         let north = cross(n, east);
-        let h = self.sample(n);
-        let he = self.sample(add_scaled(n, east, step));
-        let hw = self.sample(add_scaled(n, east, -step));
-        let hn = self.sample(add_scaled(n, north, step));
-        let hs = self.sample(add_scaled(n, north, -step));
-        let dist = 2.0 * self.sea_level * step;
-        shaded_color(h, (he - hw) / dist, (hn - hs) / dist)
+        let point = self.surface_point(n);
+        let normal = normal_from(
+            self.surface_point(add_scaled(n, east, step)),
+            self.surface_point(add_scaled(n, east, -step)),
+            self.surface_point(add_scaled(n, north, step)),
+            self.surface_point(add_scaled(n, north, -step)),
+            point,
+        );
+        // The map shades relief against the smooth surface. Face axes would leave seams at every
+        // face boundary, where the game's "up" switches (use `patch --up=face` to see that).
+        shaded_color(self.sample(n), normal, Up::Surface.at(point))
+    }
+
+    /// The highest point's height above sea level.
+    fn max_height(&self) -> f32 {
+        self.faces.iter().flatten().copied().fold(f32::MIN, f32::max)
     }
 }
 
@@ -207,46 +307,169 @@ pub fn equirect(cube: &CubeHeights, width: usize) -> Image {
     image
 }
 
-/// Three orthographic views of the planet, 120 degrees apart, tilted 25 degrees.
-pub fn globes(cube: &CubeHeights, size: usize) -> Image {
-    let mut image = Image::new(size * 3, size);
-    let pitch = 25f32.to_radians();
-    let step = 2.0 / size as f32;
-    for view in 0..3 {
-        let yaw = (view as f32 * 120.0).to_radians();
-        for y in 0..size {
-            for x in 0..size {
-                let sx = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
-                let sy = 1.0 - 2.0 * (y as f32 + 0.5) / size as f32;
-                let r2 = sx * sx + sy * sy;
-                if r2 > 1.0 {
-                    image.set(view * size + x, y, [10.0, 10.0, 18.0]);
-                    continue;
+/// Camera directions (from the planet's center toward the camera) for the three views:
+/// straight at the +Z face, at the +X/+Z edge, and at the +X+Y+Z corner.
+pub const VIEWS: [[f32; 3]; 3] = [[0.0, 0.0, 1.0], [0.70710677, 0.0, 0.70710677], [0.57735026, 0.57735026, 0.57735026]];
+
+/// Result of tracing the planet from the three `VIEWS`.
+pub struct CubeViews {
+    pub image: Image,
+    /// For each view, the largest distance (in blocks) of a silhouette pixel from the image center.
+    pub silhouette_radius: [f32; 3],
+}
+
+/// Orthographic views of the planet's real shape, ray traced against the rounded-cube surface
+/// with terrain (and water at sea level), lit by a fixed sun.
+///
+/// `exaggeration` scales terrain height (1.0 = true scale).
+pub fn cube_views(cube: &CubeHeights, size: usize, exaggeration: f32) -> CubeViews {
+    // lp_radius <= |p| <= 3^(1/2 - 1/10) * lp_radius, so this sphere contains every surface point.
+    let bound = (cube.sea_level + cube.max_height().max(0.0) * exaggeration) * 3f32.powf(0.4) * 1.03;
+    let pixel_blocks = 2.0 * bound / size as f32;
+    // How much the surface function can change per block along a ray: 1 for lp_radius, plus terrain slope.
+    let lipschitz = 1.0 + 4.0 * exaggeration;
+
+    // Negative inside the planet, positive outside. Water fills everything below sea level.
+    let field = |p: [f32; 3]| lp_radius(p) - (cube.sea_level + cube.sample(p).max(0.0) * exaggeration);
+
+    let mut image = Image::new(size * VIEWS.len(), size);
+    let mut silhouette_radius = [0.0f32; 3];
+    for (view, back) in VIEWS.iter().enumerate() {
+        let back = normalize(*back);
+        let world_up = if back[1].abs() > 0.9 { [0.0, 0.0, -1.0] } else { [0.0, 1.0, 0.0] };
+        let right = normalize(cross(world_up, back));
+        let up = cross(back, right);
+        let sun = normalize(add_scaled(add_scaled(scale(right, -0.5), up, 0.6), back, 0.65));
+
+        let rows: Vec<Vec<Option<[f32; 3]>>> = std::thread::scope(|scope| {
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let handles: Vec<_> = (0..threads)
+                .map(|t| {
+                    scope.spawn(move || {
+                        (t..size)
+                            .step_by(threads)
+                            .map(|y| {
+                                let row = (0..size)
+                                    .map(|x| {
+                                        let sx = (x as f32 + 0.5) * pixel_blocks - bound;
+                                        let sy = bound - (y as f32 + 0.5) * pixel_blocks;
+                                        trace(&field, cube, [right, up, back, sun], sx, sy, bound, pixel_blocks, lipschitz)
+                                    })
+                                    .collect::<Vec<_>>();
+                                (y, row)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let mut rows = vec![Vec::new(); size];
+            for h in handles {
+                for (y, row) in h.join().unwrap() {
+                    rows[y] = row;
                 }
-                let sz = (1.0 - r2).sqrt();
-                // Tilt toward the viewer, then spin around the planet's Y axis.
-                let (py, pz) = (sy * pitch.cos() + sz * pitch.sin(), -sy * pitch.sin() + sz * pitch.cos());
-                let dir = [sx * yaw.cos() + pz * yaw.sin(), py, -sx * yaw.sin() + pz * yaw.cos()];
-                let limb = 0.55 + 0.45 * sz;
-                image.set(view * size + x, y, cube.color(dir, step).map(|c| c * limb));
+            }
+            rows
+        });
+
+        for (y, row) in rows.iter().enumerate() {
+            for (x, hit) in row.iter().enumerate() {
+                match hit {
+                    Some(color) => {
+                        image.set(view * size + x, y, *color);
+                        let sx = (x as f32 + 0.5) * pixel_blocks - bound;
+                        let sy = bound - (y as f32 + 0.5) * pixel_blocks;
+                        silhouette_radius[view] = silhouette_radius[view].max((sx * sx + sy * sy).sqrt());
+                    }
+                    None => image.set(view * size + x, y, [10.0, 10.0, 18.0]),
+                }
             }
         }
     }
-    image
+    CubeViews { image, silhouette_radius }
 }
 
-/// A top-down close-up with hillshading and contour lines every `contour` blocks (0 = none).
-pub fn patch(heights: &[f32], res: u32, blocks_per_pixel: f32, contour: f32) -> Image {
+/// Traces one orthographic ray. Returns the lit color, or `None` if it misses the planet.
+#[allow(clippy::too_many_arguments)]
+fn trace(
+    field: &impl Fn([f32; 3]) -> f32,
+    cube: &CubeHeights,
+    [right, up, back, sun]: [[f32; 3]; 4],
+    sx: f32,
+    sy: f32,
+    bound: f32,
+    pixel_blocks: f32,
+    lipschitz: f32,
+) -> Option<[f32; 3]> {
+    let origin = add_scaled(add_scaled(scale(back, bound * 2.0), right, sx), up, sy);
+    let dir = scale(back, -1.0);
+    // Enter and leave the bounding sphere.
+    let b = dot(origin, dir);
+    let c = dot(origin, origin) - bound * bound;
+    let disc = b * b - c;
+    if disc < 0.0 {
+        return None;
+    }
+    let (mut t, t_exit) = (-b - disc.sqrt(), -b + disc.sqrt());
+
+    let hit_epsilon = pixel_blocks * 0.05;
+    let mut hit = None;
+    for _ in 0..2000 {
+        let p = add_scaled(origin, dir, t);
+        let f = field(p);
+        if f < hit_epsilon {
+            hit = Some(p);
+            break;
+        }
+        t += (f / lipschitz).max(pixel_blocks * 0.02);
+        if t > t_exit {
+            return None;
+        }
+    }
+    let p = hit?;
+
+    // Normal from the gradient of the surface function (central differences about one pixel wide).
+    let e = pixel_blocks * 0.5;
+    let gradient = [
+        field(add_scaled(p, [1.0, 0.0, 0.0], e)) - field(add_scaled(p, [1.0, 0.0, 0.0], -e)),
+        field(add_scaled(p, [0.0, 1.0, 0.0], e)) - field(add_scaled(p, [0.0, 1.0, 0.0], -e)),
+        field(add_scaled(p, [0.0, 0.0, 1.0], e)) - field(add_scaled(p, [0.0, 0.0, 1.0], -e)),
+    ];
+    let normal = normalize(gradient);
+    let diffuse = dot(normal, sun).max(0.0);
+    let base = height_color(cube.sample(p));
+    Some(base.map(|c| c * (0.15 + 0.85 * diffuse)))
+}
+
+/// A top-down close-up of part of one face, with contour lines every `contour` blocks (0 = none).
+///
+/// Pixel (x, y) is face coordinate `corner + (x, y + 0.5) / res * span`. Slopes are measured on
+/// the real 3D surface relative to `up`.
+#[allow(clippy::too_many_arguments)]
+pub fn patch(heights: &[f32], res: u32, face: u32, corner: [f32; 2], span: f32, sea_level: f32, contour: f32, up: Up) -> Image {
     let r = res as usize;
     let mut image = Image::new(r, r);
     let at = |x: usize, y: usize| heights[y.min(r - 1) * r + x.min(r - 1)];
+    let point = |x: usize, y: usize| {
+        let (x, y) = (x.min(r - 1), y.min(r - 1));
+        let c = [
+            corner[0] + (x as f32 + 0.5) / r as f32 * span,
+            corner[1] + (y as f32 + 0.5) / r as f32 * span,
+        ];
+        let dir = face_direction(face, c);
+        scale(dir, (sea_level + at(x, y)) / lp_radius(dir))
+    };
     for y in 0..r {
         for x in 0..r {
             let h = at(x, y);
-            let gx = (at(x + 1, y) - at(x.saturating_sub(1), y)) / (2.0 * blocks_per_pixel);
-            // Rows go down the image, so north (up) is decreasing y.
-            let gy = (at(x, y.saturating_sub(1)) - at(x, y + 1)) / (2.0 * blocks_per_pixel);
-            let mut color = shaded_color(h, gx, gy);
+            let p = point(x, y);
+            let normal = normal_from(
+                point(x + 1, y),
+                point(x.saturating_sub(1), y),
+                point(x, y + 1),
+                point(x, y.saturating_sub(1)),
+                p,
+            );
+            let mut color = shaded_color(h, normal, up.at(p));
             if contour > 0.0 && h >= 0.0 {
                 let band = (h / contour).floor();
                 if (at(x + 1, y) / contour).floor() != band || (at(x, y + 1) / contour).floor() != band {
@@ -296,14 +519,17 @@ impl SliceCell {
     }
 }
 
-/// A vertical cross-section, `pixel` image pixels per voxel, with faint lines at chunk borders.
-pub fn slice(cells: &[SliceCell], width: usize, height: usize, pixel: u32) -> Image {
+/// A cross-section, `pixel` image pixels per voxel, with faint lines where neighboring voxels
+/// come from different chunks.
+pub fn slice(cells: &[SliceCell], chunk_of: &[usize], width: usize, height: usize, pixel: u32) -> Image {
     let p = pixel.max(1) as usize;
     let mut image = Image::new(width * p, height * p);
     for y in 0..height {
         for x in 0..width {
-            let mut color = cells[y * width + x].color();
-            if x % 32 == 0 || (height - 1 - y) % 32 == 0 {
+            let i = y * width + x;
+            let mut color = cells[i].color();
+            let border = (x > 0 && chunk_of[i - 1] != chunk_of[i]) || (y > 0 && chunk_of[i - width] != chunk_of[i]);
+            if border {
                 color = color.map(|c| c * 0.82);
             }
             for dy in 0..p {

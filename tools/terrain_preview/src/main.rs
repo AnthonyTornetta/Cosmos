@@ -10,6 +10,7 @@ mod shaders;
 use std::{collections::HashMap, path::PathBuf, time::Instant};
 
 use gpu::{Gpu, GenerationParams, SurfaceNode};
+use render::face_direction;
 
 /// Every biosphere currently uses this sea level (see `register_biosphere` calls on the server).
 const DEFAULT_SEA_LEVEL_PERCENT: f32 = 0.75;
@@ -107,20 +108,6 @@ fn parse_face(s: &str) -> u32 {
     }
 }
 
-/// Mirrors `from_face_space` in `surface_lattice.wesl`.
-fn from_face_space(q: [f32; 3], axis: u32) -> [f32; 3] {
-    match axis {
-        0 => [q[2], q[0], q[1]],
-        1 => [q[1], q[2], q[0]],
-        _ => q,
-    }
-}
-
-fn face_direction(face: u32, c: [f32; 2]) -> [f32; 3] {
-    let sign = if face % 2 == 0 { 1.0 } else { -1.0 };
-    from_face_space([c[0], c[1], sign], face / 2)
-}
-
 fn main() {
     let args = Args::parse();
     let out_dir = PathBuf::from(args.str("out", concat!(env!("CARGO_MANIFEST_DIR"), "/out")));
@@ -152,7 +139,7 @@ fn main() {
     }
 }
 
-/// Whole-planet views: an equirectangular map and three globe views.
+/// Whole-planet views: an equirectangular map and three ray-traced views of the rounded-cube planet.
 fn planet_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::Path) {
     let res: u32 = args.get("res", 512);
     let start = Instant::now();
@@ -161,6 +148,22 @@ fn planet_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::
         .collect();
     println!("Sampled 6 x {res}^2 surface directions in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
 
+    // Where the highest point is, as arguments for `patch` and `slice`.
+    let (face, idx, highest) = faces
+        .iter()
+        .enumerate()
+        .flat_map(|(f, nodes)| nodes.iter().enumerate().map(move |(i, n)| (f, i, n.surface_radius)))
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .unwrap();
+    let to_c = |i: usize| (i as f32 + 0.5) / res as f32 * 2.0 - 1.0;
+    println!(
+        "Highest point: {:.0} blocks above sea level at --face={} --u={:.3} --v={:.3}",
+        highest - planet.sea_level,
+        ["+x", "-x", "+y", "-y", "+z", "-z"][face],
+        to_c(idx % res as usize),
+        to_c(idx / res as usize)
+    );
+
     let cube = render::CubeHeights::new(faces, res, planet.sea_level);
     cube.print_stats();
 
@@ -168,11 +171,19 @@ fn planet_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::
     let map_path = out_dir.join(format!("{}_map.png", planet.name()));
     map.save(&map_path);
 
-    let globes = render::globes(&cube, args.get("globe-size", 640));
-    let globe_path = out_dir.join(format!("{}_globes.png", planet.name()));
-    globes.save(&globe_path);
+    let start = Instant::now();
+    let views = render::cube_views(&cube, args.get("view-size", 640), args.get("exaggerate", 1.0));
+    let views_path = out_dir.join(format!("{}_views.png", planet.name()));
+    views.image.save(&views_path);
+    println!(
+        "Traced face / edge / corner views in {:.1} s. Silhouette radius / sea level: {:.3} / {:.3} / {:.3}",
+        start.elapsed().as_secs_f64(),
+        views.silhouette_radius[0] / planet.sea_level,
+        views.silhouette_radius[1] / planet.sea_level,
+        views.silhouette_radius[2] / planet.sea_level,
+    );
 
-    println!("Wrote {}\nWrote {}", map_path.display(), globe_path.display());
+    println!("Wrote {}\nWrote {}", map_path.display(), views_path.display());
 }
 
 /// A close-up of part of one face, rendered at (up to) block resolution.
@@ -197,7 +208,16 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
 
     let heights: Vec<f32> = nodes.iter().map(|n| n.surface_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
-    let image = render::patch(&heights, res, span_blocks / res as f32, args.get("contour", 16.0));
+    let image = render::patch(
+        &heights,
+        res,
+        face,
+        [cu - span_c / 2.0, cv - span_c / 2.0],
+        span_c,
+        planet.sea_level,
+        args.get("contour", 16.0),
+        render::Up::parse(&args.str("up", "surface")),
+    );
     let path = out_dir.join(format!(
         "{}_patch_face{}_u{cu}_v{cv}_{}blocks.png",
         planet.name(),
@@ -208,51 +228,60 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     println!("Wrote {}", path.display());
 }
 
-/// A vertical cross-section through real voxel chunks, generated with the game's two-pass pipeline.
+/// A cross-section through real voxel chunks, generated with the game's two-pass pipeline.
+///
+/// The slice follows the planet's radial lines: each image column is one direction from the
+/// planet's center, and rows go up along it. So "up" in the image is always away from the planet,
+/// even near cube edges, and narrow peaks can't cut through the slice at an angle.
 fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::Path) {
     let face = parse_face(&args.str("face", "+y"));
     let cu: f32 = args.get("u", 0.0);
     let cv: f32 = args.get("v", 0.0);
-    let width: i64 = args.get("width", 16);
-    let height: i64 = args.get("height", 4);
+    let width: usize = args.get("width", 512);
+    let height: usize = args.get("height", 256);
     let scale: f32 = args.get("scale", 1.0);
     let pixel: u32 = args.get("pixel", 2);
 
-    let axis = face / 2;
-    let sign: f32 = if face % 2 == 0 { 1.0 } else { -1.0 };
-    let up_axis = axis as usize;
-    let u_axis = ((axis + 1) % 3) as usize;
-    let v_axis = ((axis + 2) % 3) as usize;
-
-    // Find the surface under the slice's center so the chunks straddle it.
+    // The surface at the slice's center, so the slice straddles it.
     let center = gpu.preview_surface(planet.params([0.0; 3], 1.0), face, [cu, cv], 0.0, 1)[0];
-    let dir = face_direction(face, [cu, cv]);
-    let lp = render::lp_radius(dir);
-    let p0 = dir.map(|d| d * center.surface_radius / lp);
+    let center_dir = face_direction(face, [cu, cv]);
+    println!("Surface at the slice's center: {:.0} blocks above sea level", center.surface_radius - planet.sea_level);
+    let center_radius = center.surface_radius;
+    // Horizontal spacing: how far apart neighboring directions are at the surface, in face coordinates.
+    let center_point = center_dir.map(|d| d * center_radius / render::lp_radius(center_dir));
+    let face_step = scale * render::length(center_dir) / render::length(center_point);
 
     let size = CHUNK as f32 * scale;
     let half = planet.half_blocks();
-    let chunk_index = |coord: f32| ((coord + half) / size).floor() as i64;
-    let chunk_min = |k: i64| k as f32 * size - half;
+    let chunk_key = |p: [f32; 3]| p.map(|x| ((x + half) / size).floor() as i64);
 
-    let ku0 = chunk_index(p0[u_axis]) - width / 2;
-    let kup0 = chunk_index(p0[up_axis]) - height / 2;
-    let kv = chunk_index(p0[v_axis]);
-    let local_v = (((p0[v_axis] - chunk_min(kv)) / scale).floor() as usize).min(CHUNK as usize - 1);
-
-    let mut chunks = Vec::new();
-    for ku in ku0..ku0 + width {
-        for kup in kup0..kup0 + height {
-            let mut c = [0.0; 3];
-            c[u_axis] = chunk_min(ku);
-            c[up_axis] = chunk_min(kup);
-            c[v_axis] = chunk_min(kv);
-            chunks.push(((ku - ku0, kup - kup0), c));
+    // Each pixel's voxel: column = direction (about one voxel apart at the surface), row = height.
+    let mut voxels = Vec::with_capacity(width * height);
+    for row in 0..height {
+        for col in 0..width {
+            let dir = face_direction(face, [cu + (col as f32 - width as f32 / 2.0) * face_step, cv]);
+            // Rows are measured with `lp_radius`, the same distance the terrain surface is defined in,
+            // so ground at a constant height comes out flat.
+            let radius = center_radius + (height as f32 / 2.0 - row as f32) * scale;
+            let p = dir.map(|d| d * radius / render::lp_radius(dir));
+            // Snap to the voxel grid at this scale.
+            let voxel = p.map(|x| ((x + half) / scale).floor() * scale - half);
+            voxels.push(voxel);
         }
     }
 
+    let mut chunk_ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut chunks = Vec::new();
+    for v in &voxels {
+        let key = chunk_key(*v);
+        chunk_ids.entry(key).or_insert_with(|| {
+            chunks.push(key.map(|k| k as f32 * size - half));
+            chunks.len() - 1
+        });
+    }
+
     let start = Instant::now();
-    let params: Vec<GenerationParams> = chunks.iter().map(|(_, c)| planet.params(*c, scale)).collect();
+    let params: Vec<GenerationParams> = chunks.iter().map(|c| planet.params(*c, scale)).collect();
     let (values, gpu_ms) = gpu.generate_chunks(&params);
     println!(
         "Generated {} chunks (scale {scale}) in {:.0} ms ({gpu_ms:.2} ms of GPU passes)",
@@ -260,35 +289,22 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         start.elapsed().as_secs_f64() * 1000.0
     );
 
-    let w = (width * CHUNK) as usize;
-    let h = (height * CHUNK) as usize;
-    let mut cells = vec![render::SliceCell::Air; w * h];
     let n = CHUNK as usize;
-    for (i, ((cu_i, cup_i), c)) in chunks.iter().enumerate() {
-        for a in 0..n {
-            for b in 0..n {
-                // a along u, b along up; build local chunk coordinates in world axis order.
-                let mut local = [0usize; 3];
-                local[u_axis] = a;
-                local[up_axis] = b;
-                local[v_axis] = local_v;
-                let idx = i * n * n * n + local[2] * n * n + local[1] * n + local[0];
-                let value = values[idx];
-
-                let mut world = [0.0f32; 3];
-                for k in 0..3 {
-                    world[k] = c[k] + local[k] as f32 * scale;
-                }
-
-                let col = *cu_i as usize * n + a;
-                let up = *cup_i as usize * n + b;
-                let row = if sign > 0.0 { h - 1 - up } else { up };
-                cells[row * w + col] = render::SliceCell::from_depth(value.depth, render::lp_radius(world) <= planet.sea_level);
-            }
-        }
+    let mut cells = Vec::with_capacity(voxels.len());
+    let mut chunk_of = Vec::with_capacity(voxels.len());
+    for v in &voxels {
+        let id = chunk_ids[&chunk_key(*v)];
+        let local: [usize; 3] = std::array::from_fn(|k| (((v[k] - chunks[id][k]) / scale).round() as usize).min(n - 1));
+        let value = values[id * n * n * n + local[2] * n * n + local[1] * n + local[0]];
+        cells.push(render::SliceCell::from_depth(value.depth, render::lp_radius(*v) <= planet.sea_level));
+        chunk_of.push(id);
     }
 
-    let image = render::slice(&cells, w, h, pixel);
+    if args.get("check", 0) == 1 {
+        check_slice(gpu, planet, &voxels, &cells_depths(&voxels, &chunk_ids, &chunks, &values, scale, half, size));
+    }
+
+    let image = render::slice(&cells, &chunk_of, width, height, pixel);
     let path = out_dir.join(format!(
         "{}_slice_face{}_u{cu}_v{cv}_scale{scale}.png",
         planet.name(),
@@ -296,4 +312,60 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     ));
     image.save(&path);
     println!("Wrote {}", path.display());
+}
+
+fn cells_depths(
+    voxels: &[[f32; 3]],
+    chunk_ids: &HashMap<[i64; 3], usize>,
+    chunks: &[[f32; 3]],
+    values: &[gpu::TerrainData],
+    scale: f32,
+    half: f32,
+    size: f32,
+) -> Vec<i32> {
+    let n = CHUNK as usize;
+    voxels
+        .iter()
+        .map(|v| {
+            let id = chunk_ids[&v.map(|x| ((x + half) / size).floor() as i64)];
+            let local: [usize; 3] = std::array::from_fn(|k| (((v[k] - chunks[id][k]) / scale).round() as usize).min(n - 1));
+            values[id * n * n * n + local[2] * n * n + local[1] * n + local[0]].depth
+        })
+        .collect()
+}
+
+/// Debug check (`--check=1`): compares a sample of slice voxels against the surface evaluated
+/// directly in each voxel's direction.
+fn check_slice(gpu: &Gpu, planet: &Planet, voxels: &[[f32; 3]], depths: &[i32]) {
+    let mut bad = Vec::new();
+    for (i, world) in voxels.iter().enumerate().step_by(97) {
+        let abs = world.map(f32::abs);
+        let axis = if abs[0] >= abs[1] && abs[0] >= abs[2] {
+            0
+        } else if abs[1] >= abs[2] {
+            1
+        } else {
+            2
+        };
+        let q = match axis {
+            0 => [world[1], world[2], world[0]],
+            1 => [world[2], world[0], world[1]],
+            _ => *world,
+        };
+        let face = axis as u32 * 2 + if q[2] >= 0.0 { 0 } else { 1 };
+        let c = [q[0] / q[2].abs(), q[1] / q[2].abs()];
+        let exact = gpu.preview_surface(planet.params([0.0; 3], 1.0), face, c, 0.0, 1)[0].surface_radius;
+        let expected = (exact - render::lp_radius(*world)).floor() as i32;
+        if (depths[i] - expected).abs() > 2 {
+            bad.push((world, depths[i], expected));
+        }
+    }
+    println!(
+        "check: {} of {} sampled voxels differ from the direct surface by more than 2 blocks",
+        bad.len(),
+        voxels.len().div_ceil(97)
+    );
+    for (world, depth, expected) in bad.iter().take(10) {
+        println!("  voxel {world:?}: depth {depth}, expected {expected}");
+    }
 }

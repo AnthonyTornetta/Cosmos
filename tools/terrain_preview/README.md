@@ -8,23 +8,41 @@ Run from this directory: `cargo run -- <command> [--key=value ...]`
 
 ## Commands
 
-- `planet`: whole-planet views, an equirectangular map plus three globe views.
+- `planet`: an equirectangular map plus three views of the planet's real rounded-cube shape,
+  facing a face, an edge and a corner. The views are ray traced against the actual surface
+  (`lp_radius == sea level + height`, with water at sea level), so silhouettes, edges and lighting
+  match the game's geometry. It prints each view's silhouette radius divided by sea level: a
+  sphere would give 1.0 everywhere, while a bare rounded cube gives 1.320, 1.552 and 1.473.
   - `--res=512`: samples per face side
   - `--width=2048`: map width
-  - `--globe-size=640`: size of each globe view
+  - `--view-size=640`: size of each view
+  - `--exaggerate=1`: terrain height scale in the views (1 = true scale, 0 = bare shape)
 - `patch`: top-down close-up of one face, with hillshading and contour lines.
   - `--face=+y`: one of +x, -x, +y, -y, +z, -z
   - `--u=0`, `--v=0`: center, in face coordinates (-1 to 1)
   - `--span=2048`: width in blocks
   - `--res=1024`: pixels per side
   - `--contour=16`: blocks between contour lines (0 turns them off)
-- `slice`: vertical cross-section through real voxel chunks, made with the game's two-pass
-  pipeline. It shows air, water, the top block, dirt and stone, with faint lines at chunk borders.
+  - `--up=surface`: what counts as flat when shading. `surface` shades against the smooth
+    rounded cube, so only terrain relief shows. `face` uses the planet face axis, which is "up"
+    for gravity and players in-game. Near cube edges, the planet's curvature then shows as real
+    slopes, with a lighting step where the face changes.
+
+Map and close-up slopes are measured between true 3D surface positions, so they stay correct
+near cube edges and corners.
+- `slice`: cross-section through real voxel chunks, made with the game's two-pass pipeline.
+  It shows air, water, the top block, dirt and stone, with faint lines at chunk borders. Each
+  column follows a line straight out from the planet's center, and rows are measured the way the
+  terrain is, so flat ground comes out flat even near cube edges.
   - `--face=+y`, `--u=0`, `--v=0`: where the slice is centered
-  - `--width=16`: width in chunks
-  - `--height=4`: height in chunks
+  - `--width=512`: width in voxels
+  - `--height=256`: height in voxels
   - `--scale=1`: LOD scale, a power of two
   - `--pixel=2`: image pixels per voxel
+  - `--check=1`: compares a sample of voxels against the surface evaluated directly in each
+    voxel's direction (catches lattice or interpolation bugs)
+
+`planet` also prints where the highest point is, in a form you can pass to `patch` or `slice`.
 
 ## Options for every command
 
