@@ -100,13 +100,9 @@ fn material_and_terrain_shaders_compile_with_bevy_020() {
             let name = path.strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/");
             let mut source = fs::read_to_string(&path).unwrap();
             // Fill in the templates the way `shader_assembler.rs` does.
-            let template_target = if name.ends_with("biosphere/main.wesl") {
-                Some("columns[idx]")
-            } else if name.ends_with("biosphere/surface_patches.wesl") {
-                Some("surface")
-            } else {
-                None
-            };
+            // Both templates assign each biosphere's result to `surface`.
+            let template_target = (name.ends_with("biosphere/main.wesl") || name.ends_with("biosphere/surface_patches.wesl"))
+                .then_some("surface");
             if let Some(assign_to) = template_target {
                 source = source.replace(
                     "// generate_imports",

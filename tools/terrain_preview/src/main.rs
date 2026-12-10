@@ -161,6 +161,7 @@ fn main() {
         "planet" => planet_command(&args, &gpu, &planet, &out_dir),
         "patch" => patch_command(&args, &gpu, &planet, &out_dir),
         "slice" => slice_command(&args, &gpu, &planet, &out_dir),
+        "top" => top_command(&args, &gpu, &planet, &out_dir),
         "patch-check" => patch_check_command(&gpu, &planet),
         other => panic!("Unknown command `{other}`. Run with `help` for usage."),
     }
@@ -376,8 +377,7 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         let id = chunk_ids[&chunk_key(*v)];
         let local: [usize; 3] = std::array::from_fn(|k| (((v[k] - chunks[id][k]) / scale).round() as usize).min(n - 1));
         let value = values[id * n * n * n + local[2] * n * n + local[1] * n + local[0]];
-        // `WATER_FLAG` in `generation_utils.wesl`: air under the sea, a lake or a river.
-        cells.push(render::SliceCell::from_depth(value.depth, value.data & 0x0100_0000 != 0));
+        cells.push(render::SliceCell::from_voxel(value.depth, value.data));
         chunk_of.push(id);
     }
 
@@ -393,6 +393,105 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     let image = render::slice(&cells, &chunk_of, width, height, pixel);
     let path = out_dir.join(format!(
         "{}_slice_face{}_u{cu}_v{cv}_scale{scale}.png",
+        planet.name(),
+        args.str("face", "+y").replace('+', "p").replace('-', "n")
+    ));
+    image.save(&path);
+    println!("Wrote {}", path.display());
+}
+
+/// Top-down view of real voxel chunks: for each column, the highest block that isn't air, so trees
+/// show up. Brighter is higher.
+fn top_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::Path) {
+    let face = parse_face(&args.str("face", "+y"));
+    let cu: f32 = args.get("u", 0.0);
+    let cv: f32 = args.get("v", 0.0);
+    let width: usize = args.get("width", 256);
+    let scale: f32 = args.get("scale", 1.0);
+    let pixel: usize = args.get("pixel", 3);
+    // Blocks of air above the ground that are searched for trees, and of ground below.
+    let above = (24.0 * scale.max(1.0)) as usize;
+    let below = (4.0 * scale.max(1.0)) as usize;
+
+    let span_c = width as f32 * scale / planet.sea_level;
+    let corner = [cu - span_c / 2.0, cv - span_c / 2.0];
+    let surface = gpu.preview_surface(planet.params([0.0; 3], 1.0), face, corner, span_c, width as u32);
+
+    let size = CHUNK as f32 * scale;
+    let half = planet.half_blocks();
+    let chunk_key = |p: [f32; 3]| p.map(|x| ((x + half) / size).floor() as i64);
+
+    // Each column's voxels, from the top down.
+    let levels = (above + below) / scale.max(1.0) as usize;
+    let mut voxels = Vec::with_capacity(width * width * levels);
+    for row in 0..width {
+        for col in 0..width {
+            let c = [
+                corner[0] + (col as f32 + 0.5) / width as f32 * span_c,
+                corner[1] + (row as f32 + 0.5) / width as f32 * span_c,
+            ];
+            let dir = face_direction(face, c);
+            let ground = surface[row * width + col].surface_radius;
+            for level in 0..levels {
+                let radius = ground + above as f32 - level as f32 * scale;
+                let p = dir.map(|d| d * radius / render::lp_radius(dir));
+                voxels.push(p.map(|x| ((x + half) / scale).floor() * scale - half));
+            }
+        }
+    }
+
+    let mut chunk_ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut chunks = Vec::new();
+    for v in &voxels {
+        let key = chunk_key(*v);
+        chunk_ids.entry(key).or_insert_with(|| {
+            chunks.push(key.map(|k| k as f32 * size - half));
+            chunks.len() - 1
+        });
+    }
+    let start = Instant::now();
+    let params: Vec<GenerationParams> = chunks.iter().map(|c| planet.params(*c, scale)).collect();
+    let (values, gpu_ms) = gpu.generate_chunks(&params);
+    println!(
+        "Generated {} chunks (scale {scale}) in {:.0} ms ({gpu_ms:.2} ms of GPU passes)",
+        chunks.len(),
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+
+    let n = CHUNK as usize;
+    let mut image = render::Image::new(width * pixel, width * pixel);
+    let (mut trees, mut leaves) = (0usize, 0usize);
+    for column in 0..width * width {
+        let mut color = [0.0, 0.0, 0.0];
+        for level in 0..levels {
+            let v = voxels[column * levels + level];
+            let id = chunk_ids[&chunk_key(v)];
+            let local: [usize; 3] = std::array::from_fn(|k| (((v[k] - chunks[id][k]) / scale).round() as usize).min(n - 1));
+            let value = values[id * n * n * n + local[2] * n * n + local[1] * n + local[0]];
+            let cell = render::SliceCell::from_voxel(value.depth, value.data);
+            if matches!(cell, render::SliceCell::Air) {
+                continue;
+            }
+            match cell {
+                render::SliceCell::Trunk => trees += 1,
+                render::SliceCell::Leaves => leaves += 1,
+                _ => {}
+            }
+            let brightness = 0.55 + 0.45 * (1.0 - level as f32 / levels as f32);
+            color = cell.color().map(|c| c * brightness);
+            break;
+        }
+        let (x, y) = (column % width, column / width);
+        for dy in 0..pixel {
+            for dx in 0..pixel {
+                image.set(x * pixel + dx, y * pixel + dy, color);
+            }
+        }
+    }
+    println!("{trees} columns topped by trunk, {leaves} by leaves, of {}", width * width);
+
+    let path = out_dir.join(format!(
+        "{}_top_face{}_u{cu}_v{cv}_scale{scale}.png",
         planet.name(),
         args.str("face", "+y").replace('+', "p").replace('-', "n")
     ));

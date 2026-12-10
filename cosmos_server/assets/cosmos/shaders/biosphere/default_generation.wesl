@@ -5,6 +5,9 @@ import package::cosmos::shaders::biosphere::generation_utils::{
     planet_face_relative,
     pack_biome_parameters,
     WATER_FLAG,
+    TREE_FLAG,
+    TREE_LEAVES_FLAG,
+    TREE_SPECIES_SHIFT,
     fastfloor_i,
     lp_radius,
     noise,
@@ -17,7 +20,25 @@ import package::cosmos::shaders::biosphere::terrain::{
 
 import package::cosmos::shaders::biosphere::surface_lattice::{
     SurfaceNode,
+    columns,
+    face_axis,
+    face_sign,
+    lattice_face,
     sample_surface,
+    to_face_space,
+};
+
+import package::cosmos::shaders::biosphere::trees::{
+    PART_LEAVES,
+    PART_NONE,
+    TREE_CELL,
+    TREE_GRID,
+    TREE_HEIGHT,
+    tree_anchor_index,
+    tree_cell_origin,
+    tree_column,
+    tree_hash,
+    tree_part_at,
 };
 
 /// Evaluates the terrain surface in the direction of `surface_point` (a point on the sea-level surface).
@@ -28,7 +49,7 @@ fn default_generate_surface(
     surface_point: vec3<f32>,
 ) -> SurfaceNode {
     let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y, param.map, param.scale.x);
-    return SurfaceNode(shape.surface_radius, shape.temperature, shape.humidity, shape.elevation, shape.water_radius);
+    return SurfaceNode(shape.surface_radius, shape.temperature, shape.humidity, shape.elevation, shape.water_radius, 0.0);
 }
 
 // Near-surface 3D shape: overhangs on steep slopes and caves below the surface.
@@ -187,7 +208,49 @@ fn default_generate_voxel(
         // Same rule the sea always used: a block is water if its distance, rounded down, is at
         // most the water surface's, rounded down.
         biome_data = WATER_FLAG;
+    } else if shaped > -TREE_HEIGHT * param.scale.x {
+        biome_data = tree_at(param, chunk, coords_vec3 + vec3(0.5 * param.scale.x));
     }
 
     return TerrainData(depth_here, biome_data);
+}
+
+/// The tree block at `center` (a voxel's center), packed for `TerrainData::data` with the tree's
+/// climate, or 0 if there's none.
+fn tree_at(param: GenerationParams, chunk: u32, center: vec3<f32>) -> u32 {
+    let scale = param.scale.x;
+    let face = lattice_face(center);
+    let q = to_face_space(center, face_axis(face));
+    let column = q.xy;
+    let height = q.z * face_sign(face);
+
+    // How far sideways a tree reaches at this scale (see `tree_part_at`).
+    let reach = 5.0 + 0.85 * scale;
+    let origin = tree_cell_origin(param, face);
+    let first = vec2<i32>(floor((column - reach) / TREE_CELL));
+    let last = vec2<i32>(floor((column + reach) / TREE_CELL));
+    for (var y = first.y; y <= last.y; y++) {
+        for (var x = first.x; x <= last.x; x++) {
+            let local = vec2(x, y) - origin;
+            if any(local < vec2(0)) || any(local >= vec2(i32(TREE_GRID))) {
+                continue;
+            }
+            let anchor = columns[tree_anchor_index(chunk, face, vec2<u32>(local))];
+            if anchor.surface_radius <= 0.0 {
+                continue;
+            }
+            let cell = vec2(x, y);
+            let hash = tree_hash(param.terrain_seed, face, cell);
+            let species = u32(anchor.water_radius);
+            let part = tree_part_at(species, hash, column - tree_column(hash, cell), height - anchor.surface_radius, scale);
+            if part != PART_NONE {
+                var data = TREE_FLAG | (species << TREE_SPECIES_SHIFT) | pack_biome_parameters(anchor.temperature, anchor.humidity, anchor.elevation);
+                if part == PART_LEAVES {
+                    data |= TREE_LEAVES_FLAG;
+                }
+                return data;
+            }
+        }
+    }
+    return 0u;
 }

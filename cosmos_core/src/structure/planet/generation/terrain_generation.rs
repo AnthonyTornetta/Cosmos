@@ -8,7 +8,10 @@
 
 use std::{mem::size_of, time::Duration};
 
-use super::planet_map;
+use super::{
+    biome::{TreePart, TreeSpecies},
+    planet_map,
+};
 use crate::structure::chunk::CHUNK_DIMENSIONS_USIZE;
 use bevy::prelude::*;
 use bevy_app_compute::prelude::*;
@@ -29,8 +32,15 @@ pub const DIMS: usize = CHUNK_DIMENSIONS_USIZE * CHUNK_DIMENSIONS_USIZE * CHUNK_
 pub const SURFACE_LATTICE_SIZE: usize = 72;
 /// Number of surface lattice nodes reserved for all chunks generated in one GPU call (6 faces per chunk).
 pub const SURFACE_LATTICE_DIMS: usize = SURFACE_LATTICE_SIZE * SURFACE_LATTICE_SIZE * 6 * N_CHUNKS as usize;
-/// Bytes per surface lattice node (`SurfaceNode` in the shader: five `f32`s).
-const SURFACE_LATTICE_NODE_SIZE: usize = 5 * size_of::<f32>();
+/// Tree cells stored along each side of one face of a chunk's tree anchors.
+///
+/// Must match `TREE_GRID` in `assets/cosmos/shaders/biosphere/trees.wesl`.
+pub const TREE_GRID: usize = 42;
+/// Number of tree anchors reserved for all chunks generated in one GPU call. They're stored in the
+/// `columns` buffer after the surface lattices, and evaluated by the lattice pass.
+pub const TREE_ANCHOR_DIMS: usize = TREE_GRID * TREE_GRID * 6 * N_CHUNKS as usize;
+/// Bytes per surface lattice node (`SurfaceNode` in the shader: six `f32`s).
+const SURFACE_LATTICE_NODE_SIZE: usize = 6 * size_of::<f32>();
 
 #[derive(Default, Debug, ShaderType, Pod, Zeroable, Clone, Copy)]
 #[repr(C)]
@@ -71,7 +81,10 @@ pub struct TerrainData {
     /// `temperature_u32 << 16 | humidity_u32 << 8 | elevation_u32;`
     ///
     /// For air blocks (negative depth), this is [`TerrainData::WATER_FLAG`] if the block is under
-    /// water (the sea, a lake or a river), and 0 otherwise.
+    /// water (the sea, a lake or a river). If it's part of a tree, it has [`TerrainData::TREE_FLAG`],
+    /// the biome parameters where the tree grows (packed like above), the species above
+    /// [`TerrainData::TREE_SPECIES_SHIFT`], and [`TerrainData::TREE_LEAVES_FLAG`] for leaves.
+    /// Otherwise it's 0.
     pub data: u32,
 }
 
@@ -79,9 +92,30 @@ impl TerrainData {
     /// See [`TerrainData::data`]. Must match `WATER_FLAG` in `generation_utils.wesl`.
     pub const WATER_FLAG: u32 = 0x0100_0000;
 
+    /// See [`TerrainData::data`]. Must match `TREE_FLAG` in `generation_utils.wesl`.
+    pub const TREE_FLAG: u32 = 0x0200_0000;
+    /// See [`TerrainData::data`].
+    pub const TREE_LEAVES_FLAG: u32 = 0x0400_0000;
+    /// See [`TerrainData::data`].
+    pub const TREE_SPECIES_SHIFT: u32 = 27;
+
     /// True if this is an air block under water.
     pub fn is_water(&self) -> bool {
         self.depth < 0 && self.data & Self::WATER_FLAG != 0
+    }
+
+    /// The tree part here, if this block is part of a tree.
+    pub fn tree_part(&self) -> Option<(TreeSpecies, TreePart)> {
+        if self.depth >= 0 || self.data & Self::TREE_FLAG == 0 {
+            return None;
+        }
+        let species = TreeSpecies::from_gpu(self.data >> Self::TREE_SPECIES_SHIFT)?;
+        let part = if self.data & Self::TREE_LEAVES_FLAG != 0 {
+            TreePart::Leaves
+        } else {
+            TreePart::Trunk
+        };
+        Some((species, part))
     }
 }
 
@@ -242,6 +276,7 @@ impl ComputeWorker for BiosphereShaderWorker {
     fn build(world: &mut bevy::prelude::World) -> AppComputeWorker<Self> {
         assert!((DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
         assert!((SURFACE_LATTICE_DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
+        assert!((TREE_ANCHOR_DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
 
         AppComputeWorkerBuilder::new(world)
             .one_shot()
@@ -253,11 +288,17 @@ impl ComputeWorker for BiosphereShaderWorker {
             .add_empty_uniform("chunk_count", size_of::<u32>() as u64)
             .add_empty_staging("values", size_of::<[TerrainData; DIMS]>() as u64)
             .add_uniform("grad_table", &GRAD_TABLE)
-            .add_empty_storage("columns", (SURFACE_LATTICE_DIMS * SURFACE_LATTICE_NODE_SIZE) as u64)
+            .add_empty_storage(
+                "columns",
+                ((SURFACE_LATTICE_DIMS + TREE_ANCHOR_DIMS) * SURFACE_LATTICE_NODE_SIZE) as u64,
+            )
             .add_empty_storage(planet_map::gpu::TEXELS_BUFFER, planet_map::gpu::texel_buffer_size())
             .add_empty_storage(planet_map::gpu::RIVERS_BUFFER, planet_map::gpu::river_buffer_size())
             // Binding numbers are the index into these lists, so both passes bind the same buffers in the same order.
-            .add_pass::<SurfaceLatticeShaderInstance>([SURFACE_LATTICE_DIMS as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
+            .add_pass::<SurfaceLatticeShaderInstance>(
+                [(SURFACE_LATTICE_DIMS + TREE_ANCHOR_DIMS) as u32 / WORKGROUP_SIZE, 1, 1],
+                &BINDINGS,
+            )
             .add_pass::<ComputeShaderInstance>([DIMS as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
             .asynchronous(Some(Duration::from_millis(100)))
             .build()
@@ -276,4 +317,27 @@ impl GpuPermutationTable {
     /// Note the actual vector will be 1/4 this size because it stores
     /// the u32s in pairs of 4.
     pub const TALBE_SIZE: usize = 2048;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_voxels_decode_their_species_and_part() {
+        let data = TerrainData::TREE_FLAG | TerrainData::TREE_LEAVES_FLAG | (2 << TerrainData::TREE_SPECIES_SHIFT) | 0x00_32_10;
+        let leaves = TerrainData { depth: -1, data };
+        assert_eq!(leaves.tree_part(), Some((TreeSpecies::Conifer, TreePart::Leaves)));
+
+        let trunk = TerrainData {
+            depth: -1,
+            data: TerrainData::TREE_FLAG | (3 << TerrainData::TREE_SPECIES_SHIFT),
+        };
+        assert_eq!(trunk.tree_part(), Some((TreeSpecies::Cactus, TreePart::Trunk)));
+
+        // Solid ground and plain air are never trees.
+        assert_eq!(TerrainData { depth: 0, data }.tree_part(), None);
+        assert_eq!(TerrainData { depth: -1, data: 0 }.tree_part(), None);
+        assert!(!leaves.is_water());
+    }
 }

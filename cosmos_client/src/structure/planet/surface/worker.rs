@@ -56,6 +56,8 @@ pub struct SurfaceNode {
     /// The top of any water above the column (the sea, a lake or a river): a height along the
     /// face's axis like `surface_radius`, or 0 if there's none.
     pub water_radius: f32,
+    /// The species of the tree canopy covering the column (`TreeSpecies::from_gpu`), or 0 for none.
+    pub trees: f32,
 }
 
 #[derive(TypePath, Default)]

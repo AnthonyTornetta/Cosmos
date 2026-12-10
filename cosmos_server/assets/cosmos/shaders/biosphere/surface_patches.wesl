@@ -16,9 +16,18 @@ import package::cosmos::shaders::biosphere::planet_map::{
     touch_planet_map,
 };
 
+import package::cosmos::shaders::biosphere::trees::{
+    canopy_cover,
+    tree_density,
+    tree_hash,
+    tree_random,
+    tree_species,
+};
+
 import package::cosmos::shaders::biosphere::surface_lattice::{
     SurfaceNode,
     columns,
+    height_at_radius,
     face_axis,
     face_sign,
     from_face_space,
@@ -55,23 +64,6 @@ struct PatchParams {
 @group(0) @binding(2) var<uniform> patch_count: u32;
 @group(0) @binding(3) var<storage, read_write> patch_nodes: array<SurfaceNode>;
 
-/// The height `h` along the face axis where `lp_radius(u, v, h) == radius`, or 0 if this
-/// column never reaches that radius.
-fn height_at_radius(u: f32, v: f32, radius: f32) -> f32 {
-    let ru = abs(u) / radius;
-    let rv = abs(v) / radius;
-    let ru2 = ru * ru;
-    let rv2 = rv * rv;
-    let ru10 = ru2 * ru2 * ru2 * ru2 * ru2;
-    let rv10 = rv2 * rv2 * rv2 * rv2 * rv2;
-    let rest = 1.0 - ru10 - rv10;
-    if rest <= 0.0 {
-        return 0.0;
-    }
-    // Same exp2/log2 form as lp_radius (pow() has crashed RADV's compiler).
-    return radius * exp2(log2(rest) * 0.1);
-}
-
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     let idx = invocation_id.x;
@@ -96,11 +88,11 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     if patch_count == 0xffffffffu {
         // Never runs. Binding 5 (`columns`) is only used by voxel generation, but the patch
         // worker binds a placeholder there so the map can use the same binding numbers.
-        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0);
+        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
-    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0);
-    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0);
+    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     let top = height_at_radius(uv.x, uv.y, sea_level + MAX_HEIGHT_ABOVE_SEA);
     let bottom = height_at_radius(uv.x, uv.y, max(sea_level - MAX_DEPTH_BELOW_SEA, 1.0));
@@ -158,6 +150,19 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     surface.surface_radius = height;
     if solid_surface.water_radius > 0.0 {
         surface.water_radius = height_at_radius(uv.x, uv.y, solid_surface.water_radius);
+    }
+
+    // Columns are too wide to draw trees in, so a share of them (as much as trees cover the ground
+    // there) get a canopy instead. Which ones is random but fixed for each column.
+    surface.trees = 0.0;
+    if height > 0.0 && surface.water_radius <= height {
+        let species = tree_species(surface.temperature, surface.humidity);
+        let position = from_face_space(vec3(uv, sign * height), axis);
+        let cover = canopy_cover(species, tree_density(species, surface.humidity, position, param.terrain_seed));
+        let column = vec2<i32>(floor(uv / patch_params.region.z));
+        if tree_random(tree_hash(param.terrain_seed, face, column), 7u) < cover {
+            surface.trees = f32(species);
+        }
     }
     patch_nodes[idx] = surface;
 }

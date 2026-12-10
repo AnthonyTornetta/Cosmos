@@ -30,7 +30,7 @@ use cosmos_core::{
             Planet,
             biosphere::{Biosphere, BiosphereMarker},
             generation::{
-                biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                biome::{Biome, BiomeParameters, BiosphereBiomesRegistry, TreePart, TreeSpecies},
                 planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{GenerationParams, PlanetTerrainSeed, U32Vec4},
             },
@@ -467,19 +467,26 @@ fn update_patch_meshes(
             .par_iter()
             .map(|(key, samples)| {
                 let faces = build_patch_faces(*key, samples, &context);
+                let biome_at = |sample: usize| {
+                    let s = &samples[sample];
+                    this_biomes.ideal_biome_for(
+                        BiomeParameters {
+                            ideal_temperature: s.temperature.clamp(0.0, 99.9),
+                            ideal_humidity: s.humidity.clamp(0.0, 99.9),
+                            ideal_elevation: s.elevation.clamp(0.0, 100.0),
+                        },
+                        &biomes,
+                    )
+                };
                 let block_for = |block: FaceBlock| match block {
                     FaceBlock::Water => sea_block,
-                    FaceBlock::Land { sample, depth } => {
-                        let s = &samples[sample];
-                        let biome = this_biomes.ideal_biome_for(
-                            BiomeParameters {
-                                ideal_temperature: s.temperature.clamp(0.0, 99.9),
-                                ideal_humidity: s.humidity.clamp(0.0, 99.9),
-                                ideal_elevation: s.elevation.clamp(0.0, 100.0),
-                            },
-                            &biomes,
-                        );
-                        Some(biome.block_layers().block_for_depth(depth as u64))
+                    FaceBlock::Land { sample, depth } => Some(biome_at(sample).block_layers().block_for_depth(depth as u64)),
+                    FaceBlock::Canopy { sample, species } => {
+                        let biome = biome_at(sample);
+                        // Biomes without this species show their ground instead.
+                        TreeSpecies::from_gpu(species)
+                            .and_then(|species| biome.tree_block(species, TreePart::Leaves))
+                            .or_else(|| Some(biome.block_layers().block_for_depth(0)))
                     }
                 };
                 let origin = key.bounds(planet_blocks, sea).0;

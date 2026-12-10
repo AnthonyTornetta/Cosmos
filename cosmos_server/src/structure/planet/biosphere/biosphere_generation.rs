@@ -101,6 +101,15 @@ fn read_gpu_data(
     }
 }
 
+/// The biome parameters packed in `TerrainData::data`: `temperature << 16 | humidity << 8 | elevation`.
+fn biome_parameters(data: u32) -> BiomeParameters {
+    BiomeParameters {
+        ideal_elevation: (data & 0xFF) as f32,
+        ideal_humidity: ((data >> 8) & 0xFF) as f32,
+        ideal_temperature: ((data >> 16) & 0xFF) as f32,
+    }
+}
+
 pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
     mut ev_reader: MessageMutator<DoneGeneratingChunkMessage>,
     chunk_data: Res<ChunkData>,
@@ -151,19 +160,7 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                     let value = chunk_data[idx];
 
                     if value.depth >= 0 {
-                        // return temperature_u32 << 16 | humidity_u32 << 8 | elevation_u32;
-                        let ideal_elevation = (value.data & 0xFF) as f32;
-                        let ideal_humidity = ((value.data >> 8) & 0xFF) as f32;
-                        let ideal_temperature = ((value.data >> 16) & 0xFF) as f32;
-
-                        let ideal_biome = biosphere_biomes.ideal_biome_for(
-                            BiomeParameters {
-                                ideal_elevation,
-                                ideal_humidity,
-                                ideal_temperature,
-                            },
-                            &biome_registry,
-                        );
+                        let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), &biome_registry);
 
                         let biome_id = ideal_biome.id();
                         // biome_ids[idx] = biome_id;
@@ -182,6 +179,18 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                             block,
                             face.into(),
                         );
+                    } else if let Some((species, part)) = value.tree_part() {
+                        let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), &biome_registry);
+                        if let Some(block) = ideal_biome.tree_block(species, part) {
+                            included_biomes.insert(ideal_biome.id());
+                            let block_relative_coord = needs_generated_chunk.chunk_pos + Vec3::new(x as f32, y as f32, z as f32);
+                            let face = Planet::planet_face_relative(block_relative_coord);
+                            needs_generated_chunk.chunk.set_block_at(
+                                ChunkBlockCoordinate::new(x as CoordinateType, y as CoordinateType, z as CoordinateType).unwrap(),
+                                block,
+                                face.into(),
+                            );
+                        }
                     } else if let Some(sea_level_block) = sea_level_block
                         && value.is_water()
                     {

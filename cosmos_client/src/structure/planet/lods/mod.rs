@@ -639,6 +639,15 @@ fn generate_player_lods(
     }
 }
 
+/// The biome parameters packed in `TerrainData::data`: `temperature << 16 | humidity << 8 | elevation`.
+fn biome_parameters(data: u32) -> BiomeParameters {
+    BiomeParameters {
+        ideal_elevation: (data & 0xFF) as f32,
+        ideal_humidity: ((data >> 8) & 0xFF) as f32,
+        ideal_temperature: ((data >> 16) & 0xFF) as f32,
+    }
+}
+
 fn generate_chunk_from_gpu_data(
     needs_generated_chunk: NeedsGeneratedChunk,
     chunk_data: &[TerrainData],
@@ -683,25 +692,18 @@ fn generate_chunk_from_gpu_data(
 
                 let coords = ChunkBlockCoordinate::new(x as CoordinateType, y as CoordinateType, z as CoordinateType).unwrap();
                 if value.depth >= 0 {
-                    // In shader: `return temperature_u32 << 16 | humidity_u32 << 8 | elevation_u32;`
-                    let ideal_elevation = (value.data & 0xFF) as f32;
-                    let ideal_humidity = ((value.data >> 8) & 0xFF) as f32;
-                    let ideal_temperature = ((value.data >> 16) & 0xFF) as f32;
-
-                    let ideal_biome = biosphere_biomes.ideal_biome_for(
-                        BiomeParameters {
-                            ideal_elevation,
-                            ideal_humidity,
-                            ideal_temperature,
-                        },
-                        biomes,
-                    );
+                    let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), biomes);
 
                     let block_layers = ideal_biome.block_layers();
 
                     let block = block_layers.block_for_depth(value.depth as u64);
 
                     chunk.set_block_at(coords, block, face.into());
+                } else if let Some((species, part)) = value.tree_part() {
+                    let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), biomes);
+                    if let Some(block) = ideal_biome.tree_block(species, part) {
+                        chunk.set_block_at(coords, block, face.into());
+                    }
                 } else if let Some(sea_level_block) = sea_level_block
                     && value.is_water()
                 {

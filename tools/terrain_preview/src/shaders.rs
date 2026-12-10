@@ -122,7 +122,7 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
     biospheres.sort();
 
     let main_text = fs::read_to_string(biosphere_root.join("main.wesl")).unwrap();
-    let (imports, switch) = biosphere_switch(&biospheres, "columns[idx]");
+    let (imports, switch) = biosphere_switch(&biospheres, "surface");
     let game_main = main_text
         .replace("// generate_imports", &imports)
         .replace("// generate_biosphere_switch", &switch);

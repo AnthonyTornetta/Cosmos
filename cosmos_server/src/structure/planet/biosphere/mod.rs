@@ -41,7 +41,6 @@ use self::{biome::create_biosphere_biomes_registry, shader_assembler::CachedShad
 
 pub mod biome;
 pub mod biosphere_generation;
-pub mod generation_tools;
 pub mod grass_biosphere;
 pub mod ice_biosphere;
 pub mod molten_biosphere;

@@ -128,6 +128,15 @@ fn terrain_seed_offset(seed: vec4<u32>) -> vec3<f32> {
 /// Must match `TerrainData::WATER_FLAG` on the CPU.
 const WATER_FLAG: u32 = 0x01000000u;
 
+/// Set in `TerrainData::data` for air blocks that are part of a tree. The low 24 bits then hold
+/// the biome parameters where the tree grows, bits 27 and up its species (see `trees.wesl`), and
+/// `TREE_LEAVES_FLAG` says whether it's leaves (or else trunk).
+///
+/// Must match `TerrainData` on the CPU.
+const TREE_FLAG: u32 = 0x02000000u;
+const TREE_LEAVES_FLAG: u32 = 0x04000000u;
+const TREE_SPECIES_SHIFT: u32 = 27u;
+
 /// Packs biome parameters (each in [0, 100]) into the format the CPU expects.
 fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32) -> u32 {
     let temperature_u32 = u32(clamp(temperature, 0.0, 99.999));

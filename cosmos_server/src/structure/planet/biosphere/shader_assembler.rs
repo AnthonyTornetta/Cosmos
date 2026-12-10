@@ -18,7 +18,7 @@ pub struct CachedShaders(pub Vec<(String, String)>);
 /// Shader templates that get the biosphere imports and `switch` filled in: (template path, name sent to clients, what each biosphere's result is assigned to).
 const TEMPLATES: [(&str, &str, &str); 2] = [
     // Voxel chunk generation, used by the server and clients.
-    ("cosmos/shaders/biosphere/main.wesl", "main.wesl", "columns[idx]"),
+    ("cosmos/shaders/biosphere/main.wesl", "main.wesl", "surface"),
     // Surface heightfield patches, used by clients to draw planets from afar.
     ("cosmos/shaders/biosphere/surface_patches.wesl", "surface_patches.wesl", "surface"),
 ];

@@ -22,6 +22,9 @@ import package::cosmos::shaders::biosphere::generation_utils::{
 const LATTICE_SIZE: u32 = 72;
 const N_FACES: u32 = 6;
 const LATTICE_NODES_PER_CHUNK: u32 = N_FACES * LATTICE_SIZE * LATTICE_SIZE;
+/// Lattice nodes for every chunk in a dispatch (32 chunks; must match `N_CHUNKS`). Tree anchors
+/// (see `trees.wesl`) are stored in `columns` after these.
+const SURFACE_LATTICE_NODES: u32 = 32u * LATTICE_NODES_PER_CHUNK;
 
 const CHUNK_DIMENSIONS_F32: f32 = 32.0;
 /// Each level doubles the node spacing. Coarser levels are only used when a chunk covers too many
@@ -36,6 +39,9 @@ struct SurfaceNode {
     elevation: f32,
     /// `lp_radius` of the surface of any water (sea, lake or river) in this direction.
     water_radius: f32,
+    /// Only used by surface patches: the species of the tree canopy covering the column (see
+    /// `trees.wesl`), or 0 for none.
+    trees: f32,
 }
 
 @group(0) @binding(5) var<storage, read_write> columns: array<SurfaceNode>;
@@ -78,6 +84,23 @@ fn from_face_space(q: vec3<f32>, axis: u32) -> vec3<f32> {
             return q;
         }
     }
+}
+
+/// The height `h` along the face axis where `lp_radius(u, v, h) == radius`, or 0 if this
+/// column never reaches that radius.
+fn height_at_radius(u: f32, v: f32, radius: f32) -> f32 {
+    let ru = abs(u) / radius;
+    let rv = abs(v) / radius;
+    let ru2 = ru * ru;
+    let rv2 = rv * rv;
+    let ru10 = ru2 * ru2 * ru2 * ru2 * ru2;
+    let rv10 = rv2 * rv2 * rv2 * rv2 * rv2;
+    let rest = 1.0 - ru10 - rv10;
+    if rest <= 0.0 {
+        return 0.0;
+    }
+    // Same exp2/log2 form as lp_radius (pow() has crashed RADV's compiler).
+    return radius * exp2(log2(rest) * 0.1);
 }
 
 /// Faces are numbered +X, -X, +Y, -Y, +Z, -Z.
@@ -197,6 +220,7 @@ fn mix_nodes(a: SurfaceNode, b: SurfaceNode, t: f32) -> SurfaceNode {
         mix(a.humidity, b.humidity, t),
         mix(a.elevation, b.elevation, t),
         mix(a.water_radius, b.water_radius, t),
+        0.0,
     );
 }
 
@@ -208,7 +232,7 @@ fn sample_surface(param: GenerationParams, chunk: u32, p: vec3<f32>) -> SurfaceN
     let footprint = face_footprint(param, face);
     if !footprint.valid {
         // Unreachable for points inside the chunk. Treat as air rather than reading another chunk's data.
-        return SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0);
+        return SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
     let f = face_coords(p, face) / footprint.spacing - vec2<f32>(footprint.origin);

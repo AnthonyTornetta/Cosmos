@@ -21,6 +21,9 @@ const MAX_SIDE_CELLS: u32 = 64;
 pub enum FaceBlock {
     /// Terrain at `depth` blocks below the column's top, with the biome of sample `sample`.
     Land { sample: usize, depth: u32 },
+    /// The canopy of trees of a species (`TreeSpecies::from_gpu`) covering the column, with the
+    /// biome of sample `sample`.
+    Canopy { sample: usize, species: u32 },
     /// Water: the sea, a lake or a river.
     Water,
 }
@@ -144,6 +147,11 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
                 let cube_top = col.top - k as f32 * cell;
                 if cube_top > col.land_top {
                     FaceBlock::Water
+                } else if k == 0 && samples[sample].trees > 0.0 {
+                    FaceBlock::Canopy {
+                        sample,
+                        species: samples[sample].trees as u32,
+                    }
                 } else {
                     FaceBlock::Land {
                         sample,
@@ -228,6 +236,7 @@ mod tests {
                     humidity: 50.0,
                     elevation: 50.0,
                     water_radius: height_at_radius(uv, SEA),
+                    trees: 0.0,
                 }
             })
             .collect()

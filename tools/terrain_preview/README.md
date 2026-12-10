@@ -39,7 +39,7 @@ game's workers do.
 Map and close-up slopes are measured between true 3D surface positions, so they stay correct
 near cube edges and corners.
 - `slice`: cross-section through real voxel chunks, made with the game's two-pass pipeline.
-  It shows air, water (the sea, lakes and rivers), the top block, dirt and stone, with faint lines at chunk borders. Each
+  It shows air, water (the sea, lakes and rivers), tree trunks and leaves, the top block, dirt and stone, with faint lines at chunk borders. Each
   column follows a line straight out from the planet's center, and rows are measured the way the
   terrain is, so flat ground comes out flat even near cube edges.
   - `--face=+y`, `--u=0`, `--v=0`: where the slice is centered
@@ -51,6 +51,15 @@ near cube edges and corners.
     voxel's direction (catches lattice or interpolation bugs)
 
 `planet` also prints where the highest point is, in a form you can pass to `patch` or `slice`.
+
+- `top`: top-down view of real voxel chunks made with the game's pipeline: each pixel is the
+  highest block in its column that isn't air (trunks, leaves, water or ground), brighter when
+  higher. Shows trees, which the other views don't, and prints how many columns are topped by
+  trunks and leaves.
+  - `--face=+y`, `--u=0`, `--v=0`: the center
+  - `--width=256`: width in voxels
+  - `--scale=1`: LOD scale, a power of two (trees grow crowns at bigger scales so LODs catch them)
+  - `--pixel=3`: image pixels per voxel
 
 - `patch-check`: runs the game's `surface_patches.wesl`, which clients use to draw planets from
   afar as block columns, with buffers bound the way the client binds them. For random columns it
@@ -74,6 +83,7 @@ These values are copied from the game:
 - how planet maps are packed for the GPU, from `cosmos_core/.../planet_map/gpu.rs` (`pack_map` in
   `gpu.rs` here; the tool always uses slot 0)
 - the grass biosphere's biome parameters (for `map`), from `grass_biosphere.rs`
+- `TREE_ANCHOR_DIMS` (tree anchors stored after the surface lattices), from `terrain_generation.rs`
 - the permutation table and gradient table, from `biosphere_generation.rs` and `terrain_generation.rs`
 - the biosphere switch, from `shader_assembler.rs`
 - `PATCH_NODES` and `MAX_PATCHES`, from `cosmos_client/src/structure/planet/surface/worker.rs`

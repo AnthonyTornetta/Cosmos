@@ -501,6 +501,8 @@ pub fn patch(
 pub enum SliceCell {
     Air,
     Water,
+    Trunk,
+    Leaves,
     Surface,
     Dirt,
     Stone(i32),
@@ -508,10 +510,14 @@ pub enum SliceCell {
 
 impl SliceCell {
     /// Approximates the grass biosphere's block layers: 1 top block, then dirt, then stone.
-    pub fn from_depth(depth: i32, water: bool) -> Self {
+    ///
+    /// `data` is `TerrainData::data`, which marks water and trees in air blocks.
+    pub fn from_voxel(depth: i32, data: u32) -> Self {
         match depth {
             d if d < 0 => {
-                if water {
+                if data & 0x0200_0000 != 0 {
+                    if data & 0x0400_0000 != 0 { Self::Leaves } else { Self::Trunk }
+                } else if data & 0x0100_0000 != 0 {
                     Self::Water
                 } else {
                     Self::Air
@@ -523,10 +529,12 @@ impl SliceCell {
         }
     }
 
-    fn color(self) -> [f32; 3] {
+    pub fn color(self) -> [f32; 3] {
         match self {
             Self::Air => [175.0, 210.0, 240.0],
             Self::Water => [45.0, 95.0, 185.0],
+            Self::Trunk => [95.0, 60.0, 35.0],
+            Self::Leaves => [40.0, 110.0, 45.0],
             Self::Surface => [80.0, 160.0, 60.0],
             Self::Dirt => [125.0, 88.0, 55.0],
             Self::Stone(d) => [125.0; 3].map(|c| c - (d as f32).min(80.0) * 0.6),

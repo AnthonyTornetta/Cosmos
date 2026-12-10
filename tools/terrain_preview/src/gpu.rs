@@ -48,6 +48,8 @@ const VOXELS_PER_CHUNK: usize = 32 * 32 * 32;
 const DIMS: usize = VOXELS_PER_CHUNK * N_CHUNKS;
 /// Must match `SURFACE_LATTICE_DIMS` in `terrain_generation.rs`.
 const SURFACE_LATTICE_DIMS: usize = 72 * 72 * 6 * N_CHUNKS;
+/// Must match `TREE_ANCHOR_DIMS` in `terrain_generation.rs`: tree anchors, stored after the lattices.
+const TREE_ANCHOR_DIMS: usize = 42 * 42 * 6 * N_CHUNKS;
 const WORKGROUP_SIZE: usize = 256;
 
 #[repr(C)]
@@ -79,6 +81,7 @@ pub struct SurfaceNode {
     pub humidity: f32,
     pub elevation: f32,
     pub water_radius: f32,
+    pub trees: f32,
 }
 
 #[repr(C)]
@@ -209,7 +212,10 @@ impl Gpu {
         let game_params = uniform(&vec![0u8; size_of::<GenerationParams>() * N_CHUNKS]);
         let game_chunk_count = uniform(&[0u8; 16]);
         let game_values = storage(DIMS * size_of::<TerrainData>(), wgpu::BufferUsages::COPY_SRC);
-        let columns = storage(SURFACE_LATTICE_DIMS * size_of::<SurfaceNode>(), wgpu::BufferUsages::empty());
+        let columns = storage(
+            (SURFACE_LATTICE_DIMS + TREE_ANCHOR_DIMS) * size_of::<SurfaceNode>(),
+            wgpu::BufferUsages::empty(),
+        );
         let (texels, rivers) = pack_map(map);
         let map_storage = |contents: &[u8]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -246,7 +252,7 @@ impl Gpu {
             })
             .collect();
         let game_passes = [
-            ("generate_surface_lattice", SURFACE_LATTICE_DIMS / WORKGROUP_SIZE),
+            ("generate_surface_lattice", (SURFACE_LATTICE_DIMS + TREE_ANCHOR_DIMS) / WORKGROUP_SIZE),
             ("main", DIMS / WORKGROUP_SIZE),
         ]
         .into_iter()
