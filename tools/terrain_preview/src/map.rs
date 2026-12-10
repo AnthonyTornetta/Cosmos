@@ -106,6 +106,32 @@ pub fn map_command(seed: u64, sea_level: f32, width: usize, out_dir: &Path, name
         );
     }
 
+    // The deepest lake.
+    let mut deepest_lake: Option<(f32, usize, isize, isize)> = None;
+    for face in 0..6 {
+        for j in 0..n as isize {
+            for i in 0..n as isize {
+                let t = map.texel(face, i, j);
+                let depth = t.water - t.height;
+                if t.flags & flags::LAKE != 0 && deepest_lake.is_none_or(|d| depth > d.0) {
+                    deepest_lake = Some((depth, face, i, j));
+                }
+            }
+        }
+    }
+    if let Some((depth, face, i, j)) = deepest_lake {
+        let d = map.grid.texel_direction(face, i, j);
+        let q = crate::planet_map::cube::to_face_space(d, face / 2);
+        let faces = ["+x", "-x", "+y", "-y", "+z", "-z"];
+        println!(
+            "deepest lake ({depth:.0} blocks, surface at {:.0}): --face={} --u={:.4} --v={:.4}",
+            map.texel(face, i, j).water,
+            faces[face],
+            q[0] / q[2].abs(),
+            q[1] / q[2].abs()
+        );
+    }
+
     let height = width / 2;
     let pixel_angle = PI / height as f32;
     let mut terrain = Image::new(width, height);

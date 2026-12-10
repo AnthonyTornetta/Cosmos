@@ -114,15 +114,18 @@ struct MapInfo {
     humidity: f32,
     /// 0 to 1.
     mountain: f32,
-    /// Lake surface nearby (blocks above sea level), or 0.
-    water: f32,
+    /// The highest lake surface among the nearest texels (blocks above sea level), or 0.
+    lake_level: f32,
+    /// How much of the nearest texels are lake, bilinearly interpolated: 0 to 1.
+    lake: f32,
 }
 
 fn unpack_info(packed: u32) -> vec3<f32> {
     return vec3(f32(packed & 0xffu), f32((packed >> 8u) & 0xffu), f32((packed >> 16u) & 0xffu) / 255.0);
 }
 
-/// Climate and mountainness (bilinear), and the highest lake surface among the nearest texels.
+/// Climate, mountainness and lake cover (bilinear), and the highest lake surface among the
+/// nearest texels.
 fn map_info(map: vec4<u32>, point: MapPoint) -> MapInfo {
     let base = floor(point.texel);
     let t = point.texel - base;
@@ -136,8 +139,16 @@ fn map_info(map: vec4<u32>, point: MapPoint) -> MapInfo {
         mix(unpack_info(c.packed), unpack_info(d.packed), t.x),
         t.y,
     );
-    let water = max(max(a.water, b.water), max(c.water, d.water));
-    return MapInfo(info.x, info.y, info.z, water);
+    let lake_level = max(max(a.water, b.water), max(c.water, d.water));
+    let lake = mix(mix(lake_flag(a), lake_flag(b), t.x), mix(lake_flag(c), lake_flag(d), t.x), t.y);
+    return MapInfo(info.x, info.y, info.z, lake_level, lake);
+}
+
+/// `LAKE` in `cosmos_planet_map`'s texel flags.
+const LAKE_FLAG: u32 = 2u;
+
+fn lake_flag(texel: MapTexel) -> f32 {
+    return select(0.0, 1.0, ((texel.packed >> 24u) & LAKE_FLAG) != 0u);
 }
 
 struct RiverHit {
@@ -147,50 +158,72 @@ struct RiverHit {
     level: f32,
     width: f32,
     depth: f32,
+    /// The segment, or `NO_RIVER`.
+    segment: u32,
 }
 
-/// The nearest river to `position` (a point on the sea-level sphere, in blocks), among the
-/// segments the texels around it point to.
+const NO_HIT: RiverHit = RiverHit(1e9, 0.0, 0.0, 0.0, NO_RIVER);
+
+/// The nearest river to `position` (a point on the sea-level sphere, in blocks).
+///
+/// Candidates are the two segments recorded in each of the 3x3 texels around the point, and the
+/// segments just up and downstream of each. A texel only records the segments closest to its
+/// center, but a point in between texels can be closer to the next segment along a river.
 fn nearest_river(map: vec4<u32>, point: MapPoint, position: vec3<f32>) -> RiverHit {
-    var hit = RiverHit(1e9, 0.0, 0.0, 0.0);
+    var best = NO_HIT;
     let center = vec2<i32>(floor(point.texel + 0.5));
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
             let texel = map_texel(map, point.face, center + vec2(i, j));
-            hit = closer_river_stretch(hit, texel.river_a, position);
-            hit = closer_river_stretch(hit, texel.river_b, position);
+            for (var k = 0; k < 2; k++) {
+                let index = select(texel.river_b, texel.river_a, k == 0);
+                if index == NO_RIVER {
+                    continue;
+                }
+                let links = map_rivers[index].size.zw;
+                best = closer_river(best, index, position);
+                best = closer_river(best, bitcast<u32>(links.x), position);
+                best = closer_river(best, bitcast<u32>(links.y), position);
+            }
         }
     }
-    return hit;
-}
-
-/// `hit`, or segment `index` or the segments just up and downstream of it if closer.
-///
-/// A texel only records the segment closest to its center, but a point in between texels can be
-/// closer to the next segment along the same river.
-fn closer_river_stretch(hit: RiverHit, index: u32, position: vec3<f32>) -> RiverHit {
-    if index == NO_RIVER {
-        return hit;
+    if best.segment == NO_RIVER {
+        return best;
     }
-    let size = map_rivers[index].size;
-    var result = closer_river(hit, index, position);
-    result = closer_river(result, bitcast<u32>(size.z), position);
-    result = closer_river(result, bitcast<u32>(size.w), position);
-    return result;
+    // Only the nearest needs its width and depth blended toward the next piece's.
+    return river_hit(best.segment, position);
 }
 
-/// `hit`, or segment `index` if it's closer to `position`.
-fn closer_river(hit: RiverHit, index: u32, position: vec3<f32>) -> RiverHit {
+/// `best`, or segment `index` if it's closer (comparing distance only).
+fn closer_river(best: RiverHit, index: u32, position: vec3<f32>) -> RiverHit {
     if index == NO_RIVER {
-        return hit;
+        return best;
     }
     let segment = map_rivers[index];
     let ab = segment.end.xyz - segment.start.xyz;
     let ap = position - segment.start.xyz;
     let t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
     let distance = length(ap - ab * t);
-    if distance < hit.distance {
-        return RiverHit(distance, mix(segment.start.w, segment.end.w, t), segment.size.x, segment.size.y);
+    if distance < best.distance {
+        return RiverHit(distance, 0.0, 0.0, 0.0, index);
     }
-    return hit;
+    return best;
+}
+
+/// How close `position` is to segment `index`, and the river there.
+fn river_hit(index: u32, position: vec3<f32>) -> RiverHit {
+    if index == NO_RIVER {
+        return NO_HIT;
+    }
+    let segment = map_rivers[index];
+    let ab = segment.end.xyz - segment.start.xyz;
+    let ap = position - segment.start.xyz;
+    let t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    let downstream = bitcast<u32>(segment.size.z);
+    // Width and depth blend toward the next piece's along this one, so they change smoothly.
+    var size = segment.size.xy;
+    if downstream != NO_RIVER {
+        size = mix(size, map_rivers[downstream].size.xy, t);
+    }
+    return RiverHit(length(ap - ab * t), mix(segment.start.w, segment.end.w, t), size.x, size.y, index);
 }

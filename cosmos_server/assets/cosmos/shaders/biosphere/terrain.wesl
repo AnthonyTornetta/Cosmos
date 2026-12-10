@@ -18,6 +18,7 @@ import package::cosmos::shaders::biosphere::planet_map::{
     map_info,
     map_point,
     nearest_river,
+    RiverHit,
 };
 
 struct SurfaceShape {
@@ -43,6 +44,10 @@ const MAX_DEPTH_BELOW_SEA: f32 = 299.0;
 /// How far a river's valley reaches beyond its banks, at most. Rivers are found through the map
 /// texels around a point, which only reliably see about this far.
 const MAX_VALLEY_REACH: f32 = 30.0;
+
+/// How far below a lake's surface its rim sinks by the edge of the lake's reach on the map. Land
+/// next to a lake is never lower than its surface on the map, but hills can dip this far.
+const LAKE_RIM_DROP: f32 = 40.0;
 
 /// Elevation-parameter points per block of height (see `SurfaceShape::elevation`).
 const ELEVATION_PER_BLOCK: f32 = 0.05;
@@ -111,13 +116,25 @@ fn ridged_multifractal(p: vec3<f32>, octaves: i32) -> f32 {
     return sum / norm;
 }
 
+/// How strongly a river's valley pulls the land at its distance toward its banks: 1 at the water's
+/// edge, 0 beyond the valley.
+fn valley_pull(river: RiverHit) -> f32 {
+    let half_width = river.width * 0.5;
+    let valley = min(half_width + 4.0 + river.width * 1.5, half_width + MAX_VALLEY_REACH);
+    return 1.0 - smoothstep(half_width, valley, river.distance);
+}
+
 /// Calculates the terrain surface for a direction from the planet's center.
 ///
 /// `surface_point` must lie on the `lp_radius(p) == sea_level` surface (a direction scaled so
 /// that its `lp_radius` equals the sea level). The result only depends on direction, so it can be
 /// sampled on a 2D lattice and interpolated rather than evaluated for every voxel. `map` is
 /// `GenerationParams::map`.
-fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, map: vec4<u32>) -> SurfaceShape {
+///
+/// `cell` is the size of the blocks the result is drawn with (1 for real chunks, more for LODs).
+/// Rivers narrower or shallower than a cell would only show up in some cells, as dashes, so they
+/// get at least a cell and a half wide and over a cell deep.
+fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, map: vec4<u32>, cell: f32) -> SurfaceShape {
     let up = normalize(surface_point);
     let p = terrain_seed_offset(seed) + surface_point;
 
@@ -130,12 +147,28 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     let roughness = smoothstep(-0.45, 0.35, fbm(p * (1.0 / 1800.0) + vec3(97.0, 13.0, -340.0), 3));
     h += HILL_HEIGHT * mix(0.15, 1.0, roughness) * mix(0.3, 1.0, land) * eroded_fbm(p * (1.0 / 300.0), up, 6);
 
-    // Crags and ridges on the map's mountains.
-    if info.mountain > 0.01 {
+    // Crags and ridges on the map's mountains. They scale with `mountain`, which fades smoothly to
+    // exactly 0, so they never start with a step.
+    if info.mountain > 0.0 {
         h += info.mountain * land * CRAG_HEIGHT * (ridged_multifractal(p * (1.0 / 380.0), 5) - 0.3);
     }
 
-    var water = info.water;
+    // Lakes fill where the map's lake cover is over half. Just outside that, the ground is raised
+    // to a rim a block above the water, so the water never ends in a wall where the cover drops
+    // off. The rim sinks away from the lake, back into the land around it.
+    // Lakes fill where the map's lake cover is over a threshold (wiggled by noise so shores
+    // aren't straight). Below it, the ground is raised to a rim a block above the water, so the
+    // water never ends in a wall where the cover drops off. The rim sinks back into the land
+    // around it toward the edge of the lake's reach on the map.
+    var water = 0.0;
+    if info.lake > 0.0 {
+        let threshold = 0.3 + 0.15 * noise(p.x * (1.0 / 40.0) - 71.0, p.y * (1.0 / 40.0), p.z * (1.0 / 40.0));
+        if info.lake >= threshold {
+            water = info.lake_level;
+        } else {
+            h = max(h, info.lake_level + 1.0 - LAKE_RIM_DROP * (1.0 - info.lake / threshold));
+        }
+    }
 
     // Rivers: a channel below the water surface, with banks a block above it, in a valley that
     // pulls the land around it toward the river. Banks wiggle a little so rivers aren't straight.
@@ -144,12 +177,16 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
         noise(p.x * (1.0 / 40.0) + 31.0, p.y * (1.0 / 40.0), p.z * (1.0 / 40.0)),
         noise(p.x * (1.0 / 40.0), p.y * (1.0 / 40.0) + 57.0, p.z * (1.0 / 40.0)),
     ) * 6.0;
-    let river = nearest_river(map, point, up * sea_level + tangential(wiggle, up));
-    let half_width = river.width * 0.5;
-    if river.distance < half_width + MAX_VALLEY_REACH {
-        let valley = min(half_width + 4.0 + river.width * 1.5, half_width + MAX_VALLEY_REACH);
-        let pull = 1.0 - smoothstep(half_width, valley, river.distance);
+    var river = nearest_river(map, point, up * sea_level + tangential(wiggle, up));
+    if cell > 1.0 && river.width > 0.0 {
+        // Capped so the river is still found reliably (see `nearest_river`).
+        river.width = max(river.width, 1.5 * min(cell, 32.0));
+        river.depth = max(river.depth, cell + 1.0);
+    }
+    let pull = valley_pull(river);
+    if pull > 0.0 {
         h = mix(h, river.level + 1.0, pull);
+        let half_width = river.width * 0.5;
         let channel = 1.0 - smoothstep(half_width - 1.5, half_width + 0.5, river.distance);
         h = mix(h, river.level - river.depth, channel);
         if river.distance < half_width + 0.5 {

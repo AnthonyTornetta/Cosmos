@@ -21,7 +21,7 @@ pub const MAP_SLOTS: usize = 4;
 /// Texels reserved per slot: enough for the largest map, with borders.
 pub const SLOT_TEXELS: usize = cube::FACES * (MAX_RESOLUTION + 2 * cube::BORDER) * (MAX_RESOLUTION + 2 * cube::BORDER);
 /// River segments reserved per slot. Planets with more lose their smallest rivers.
-pub const SLOT_RIVERS: usize = 16_384;
+pub const SLOT_RIVERS: usize = 32_768;
 
 /// Name of the texel buffer in each worker.
 pub const TEXELS_BUFFER: &str = "planet_map_texels";

@@ -279,7 +279,8 @@ fn send_patches_to_gpu(
                 chunk_coords: Vec4::ZERO,
                 terrain_seed: seed.as_gpu_value(),
                 sea_level: Vec4::splat(sea_level(structure, biosphere)),
-                scale: Vec4::ONE,
+                // The column spacing: the shaders draw rivers at least this wide (see `calculate_surface`).
+                scale: Vec4::splat(spacing),
                 biosphere_id: U32Vec4::splat(biosphere.id() as u32),
                 map: map_reference,
             },

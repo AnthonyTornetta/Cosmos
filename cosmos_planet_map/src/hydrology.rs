@@ -291,7 +291,132 @@ pub fn rivers(graph: &Graph, flow: &Flow, is_water: &[bool], seed: u64) -> Vec<R
             segments[next].upstream = k as u32;
         }
     }
-    segments
+    smooth_rivers(&segments, graph.radius)
+}
+
+/// Pieces each river segment is split into when smoothing.
+pub const RIVER_PIECES: usize = 4;
+
+/// Point at `t` of the uniform cubic B-spline piece between `p1` and `p2`, with `p0` before and
+/// `p3` after. Smoother than a curve through the points: it passes near them, not through them.
+fn bspline(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], p3: [f32; 3], t: f32) -> [f32; 3] {
+    let u = 1.0 - t;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let w = [u * u * u, 3.0 * t3 - 6.0 * t2 + 4.0, -3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0, t3];
+    std::array::from_fn(|k| (w[0] * p0[k] + w[1] * p1[k] + w[2] * p2[k] + w[3] * p3[k]) / 6.0)
+}
+
+/// Turns each straight river segment into [`RIVER_PIECES`] pieces along a smooth curve.
+///
+/// Rivers on the map run between texels, turning by up to 45 degrees at each one. Valleys and
+/// banks shaped by the distance to those corners get creases, so rivers follow a cubic B-spline
+/// along each river (from its source, along the widest branch at each confluence, to its mouth)
+/// instead. Sources and mouths stay where they were, and tributaries get one more short piece
+/// joining them onto the river they flow into. Widths and depths change gradually too.
+///
+/// A segment's `downstream` and `upstream` are its neighboring pieces after smoothing.
+fn smooth_rivers(segments: &[RiverSegment], radius: f32) -> Vec<RiverSegment> {
+    let on_sphere = |p: [f32; 3]| {
+        let len = length(p);
+        [p[0] / len * radius, p[1] / len * radius, p[2] / len * radius]
+    };
+    let mirror = |a: [f32; 3], b: [f32; 3]| [2.0 * a[0] - b[0], 2.0 * a[1] - b[1], 2.0 * a[2] - b[2]];
+    let pieces = RIVER_PIECES as u32;
+
+    // The curve's control points for segment `k`: the main river's points before and after it.
+    let controls = |k: usize| {
+        let segment = &segments[k];
+        let p1 = segment.start;
+        let p2 = segment.end;
+        let p0 = if segment.upstream != NONE {
+            segments[segment.upstream as usize].start
+        } else {
+            mirror(p1, p2)
+        };
+        let p3 = if segment.downstream != NONE {
+            segments[segment.downstream as usize].end
+        } else {
+            mirror(p2, p1)
+        };
+        (p0, p1, p2, p3)
+    };
+
+    let mut smoothed = Vec::with_capacity(segments.len() * (RIVER_PIECES + 1));
+    let mut joins = Vec::new();
+    for (k, segment) in segments.iter().enumerate() {
+        let (p0, p1, p2, p3) = controls(k);
+        let up = (segment.upstream != NONE).then(|| &segments[segment.upstream as usize]);
+        let down = (segment.downstream != NONE).then(|| &segments[segment.downstream as usize]);
+        // A tributary: it flows into a segment whose main branch is another one.
+        let tributary = down.is_some_and(|d| d.upstream != k as u32);
+
+        // Width and depth at each end: the average of the two segments meeting there.
+        let start_size = up.map(|u| ((u.width + segment.width) * 0.5, (u.depth + segment.depth) * 0.5));
+        let end_size = down
+            .filter(|_| !tributary)
+            .map(|d| ((d.width + segment.width) * 0.5, (d.depth + segment.depth) * 0.5));
+        let (start_width, start_depth) = start_size.unwrap_or((segment.width, segment.depth));
+        let (end_width, end_depth) = end_size.unwrap_or((segment.width, segment.depth));
+
+        let first = (k * RIVER_PIECES) as u32;
+        for piece in 0..RIVER_PIECES {
+            let t0 = piece as f32 / RIVER_PIECES as f32;
+            let t1 = (piece + 1) as f32 / RIVER_PIECES as f32;
+            let mid = (t0 + t1) * 0.5;
+            let index = first + piece as u32;
+            let last = piece + 1 == RIVER_PIECES;
+            smoothed.push(RiverSegment {
+                start: on_sphere(bspline(p0, p1, p2, p3, t0)),
+                start_level: segment.start_level + (segment.end_level - segment.start_level) * t0,
+                end: on_sphere(bspline(p0, p1, p2, p3, t1)),
+                end_level: segment.start_level + (segment.end_level - segment.start_level) * t1,
+                // At its middle. Shaders blend toward the next piece's width along each piece.
+                width: start_width + (end_width - start_width) * mid,
+                depth: start_depth + (end_depth - start_depth) * mid,
+                downstream: if !last {
+                    index + 1
+                } else if segment.downstream != NONE && !tributary {
+                    segment.downstream * pieces
+                } else {
+                    // Tributaries are joined up below.
+                    NONE
+                },
+                upstream: if piece > 0 {
+                    index - 1
+                } else if segment.upstream != NONE {
+                    segment.upstream * pieces + pieces - 1
+                } else {
+                    NONE
+                },
+            });
+        }
+        if tributary {
+            joins.push(k);
+        }
+    }
+
+    // Join each tributary's end onto the curve of the river it flows into.
+    for k in joins {
+        let segment = &segments[k];
+        let next = segment.downstream as usize;
+        let (n0, n1, n2, n3) = controls(next);
+        let last_piece = k * RIVER_PIECES + RIVER_PIECES - 1;
+        let join = smoothed.len() as u32;
+        let from = smoothed[last_piece];
+        smoothed[last_piece].downstream = join;
+        smoothed.push(RiverSegment {
+            start: from.end,
+            start_level: from.end_level,
+            end: on_sphere(bspline(n0, n1, n2, n3, 0.0)),
+            end_level: segments[next].start_level.min(from.end_level),
+            width: from.width,
+            depth: from.depth,
+            downstream: (next * RIVER_PIECES) as u32,
+            upstream: last_piece as u32,
+        });
+    }
+    smoothed
 }
 
 fn distance_to_segment(p: [f32; 3], segment: &RiverSegment) -> f32 {

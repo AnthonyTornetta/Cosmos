@@ -8,7 +8,7 @@
 use bevy::math::Vec3;
 
 use super::{
-    quadtree::{NodeKey, PATCH_CELLS, face_point, height_at_radius},
+    quadtree::{NodeKey, PATCH_CELLS, face_point},
     worker::{PATCH_NODES, SurfaceNode},
 };
 
@@ -198,7 +198,7 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::quadtree::height_at_radius, *};
     use cosmos_core::structure::planet::Planet;
 
     const BLOCKS: f32 = 8192.0;

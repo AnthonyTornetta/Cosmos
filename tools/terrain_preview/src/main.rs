@@ -217,6 +217,47 @@ fn planet_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::
 }
 
 /// A close-up of part of one face, rendered at (up to) block resolution.
+/// Reports places where the terrain (or water) surface jumps between neighboring pixels while
+/// the slope on both sides is gentle: seams rather than steep slopes.
+fn print_steps(heights: &[f32], water: &[f32], res: usize, span_blocks: f32) {
+    let top: Vec<f32> = heights.iter().zip(water).map(|(h, w)| h.max(*w)).collect();
+    let mut steps = Vec::new();
+    for (name, field) in [("terrain", heights), ("surface incl. water", &top[..])] {
+        let mut count = 0;
+        for y in 0..res {
+            for x in 1..res.saturating_sub(2) {
+                for (a, b, c, d) in [
+                    (y * res + x - 1, y * res + x, y * res + x + 1, y * res + x + 2),
+                    ((x - 1) * res + y, x * res + y, (x + 1) * res + y, (x + 2) * res + y),
+                ] {
+                    // Shores are meant to step (banks sit above the water), so only compare
+                    // water with water and land with land.
+                    let wet = |i: usize| water[i] > heights[i];
+                    if [b, c, d].iter().any(|i| wet(*i) != wet(a)) {
+                        continue;
+                    }
+                    let before = (field[b] - field[a]).abs();
+                    let jump = (field[c] - field[b]).abs();
+                    let after = (field[d] - field[c]).abs();
+                    if jump > 0.25 && jump > 4.0 * before.max(after) {
+                        count += 1;
+                        if steps.len() < 8 {
+                            steps.push((name, x, y, jump));
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "steps in the {name}: {count} (pixels are {:.2} blocks)",
+            span_blocks / res as f32
+        );
+    }
+    for (name, x, y, jump) in steps {
+        println!("  {name}: {jump:.2} blocks near pixel ({x}, {y})");
+    }
+}
+
 fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::Path) {
     let face = parse_face(&args.str("face", "+y"));
     let cu: f32 = args.get("u", 0.0);
@@ -242,6 +283,7 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     let heights: Vec<f32> = nodes.iter().map(|n| n.surface_radius - planet.sea_level).collect();
     let water: Vec<f32> = nodes.iter().map(|n| n.water_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
+    print_steps(&heights, &water, res as usize, span_blocks);
     let image = render::patch(
         &heights,
         &water,

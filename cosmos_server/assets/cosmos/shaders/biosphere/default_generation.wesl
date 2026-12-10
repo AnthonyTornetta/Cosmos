@@ -27,7 +27,7 @@ fn default_generate_surface(
     param: GenerationParams,
     surface_point: vec3<f32>,
 ) -> SurfaceNode {
-    let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y, param.map);
+    let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y, param.map, param.scale.x);
     return SurfaceNode(shape.surface_radius, shape.temperature, shape.humidity, shape.elevation, shape.water_radius);
 }
 
