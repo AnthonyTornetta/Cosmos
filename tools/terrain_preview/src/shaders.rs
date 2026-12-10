@@ -128,7 +128,7 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
     fs::write(root.join("game_main.wesl"), game_main).unwrap();
 
     let patches_text = fs::read_to_string(biosphere_root.join("surface_patches.wesl")).unwrap();
-    let (imports, switch) = biosphere_switch(&biospheres, "patch_nodes[idx]");
+    let (imports, switch) = biosphere_switch(&biospheres, "surface");
     let game_patches = patches_text
         .replace("// generate_imports", &imports)
         .replace("// generate_biosphere_switch", &switch);

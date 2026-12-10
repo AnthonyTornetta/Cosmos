@@ -103,7 +103,7 @@ fn material_and_terrain_shaders_compile_with_bevy_020() {
             let template_target = if name.ends_with("biosphere/main.wesl") {
                 Some("columns[idx]")
             } else if name.ends_with("biosphere/surface_patches.wesl") {
-                Some("patch_nodes[idx]")
+                Some("surface")
             } else {
                 None
             };

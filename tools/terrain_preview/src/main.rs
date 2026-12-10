@@ -388,8 +388,9 @@ fn check_slice(gpu: &Gpu, planet: &Planet, voxels: &[[f32; 3]], depths: &[i32]) 
     }
 }
 
-/// Checks the game's surface patch shader (used by clients to draw planets from afar) against
-/// the preview shader, for random patches on every face.
+/// Checks the game's surface patch shader (used by clients to draw planets from afar): for random
+/// columns, evaluating the terrain directly must find solid ground at the returned height and air
+/// half a block above it.
 fn patch_check_command(gpu: &Gpu, planet: &Planet) {
     use gpu::{MAX_PATCHES, PATCH_NODES, PatchParams};
 
@@ -399,39 +400,56 @@ fn patch_check_command(gpu: &Gpu, planet: &Planet) {
         (state >> 40) as f32 / (1u64 << 24) as f32
     };
 
+    let planet_blocks = (planet.chunks * CHUNK) as f32;
     let patches: Vec<PatchParams> = (0..MAX_PATCHES)
         .map(|i| {
-            let level = (i % 6) as i32;
-            let spacing = 2.0 / 2f32.powi(level) / 32.0;
+            let level = (i % 5) as i32;
+            let width = planet_blocks / 2f32.powi(level);
+            let cells = 2f32.powi(level);
+            let corner = |r: f32| -planet_blocks / 2.0 + (r * cells).floor() * width;
+            let spacing = width / 32.0;
             PatchParams {
                 generation: planet.params([0.0; 3], 1.0),
-                region: [random() * 2.0 - 1.0, random() * 2.0 - 1.0, spacing, 0.0],
+                // Column (0, 0) is a border column one step outside the patch.
+                region: [corner(random()) - spacing, corner(random()) - spacing, spacing, 0.0],
                 face: [(i % 6) as u32; 4],
             }
         })
         .collect();
     let nodes = gpu.game_patches(&patches);
 
-    let mut worst = 0.0f32;
+    let (mut checked, mut on_face, mut bad) = (0, 0, 0);
     for (i, patch) in patches.iter().enumerate() {
-        // The preview shader samples pixel centers, so shift its region by half a node.
-        let spacing = patch.region[2];
-        let expected = gpu.preview_surface(
-            patch.generation,
-            patch.face[0],
-            [patch.region[0] - spacing / 2.0, patch.region[1] - spacing / 2.0],
-            spacing * PATCH_NODES as f32,
-            PATCH_NODES as u32,
-        );
-        let got = &nodes[i * PATCH_NODES * PATCH_NODES..(i + 1) * PATCH_NODES * PATCH_NODES];
-        for (a, b) in got.iter().zip(&expected) {
-            worst = worst.max((a.surface_radius - b.surface_radius).abs());
+        for k in (0..PATCH_NODES * PATCH_NODES).step_by(37) {
+            let height = nodes[i * PATCH_NODES * PATCH_NODES + k].surface_radius;
+            let u = patch.region[0] + (k % PATCH_NODES) as f32 * patch.region[2];
+            let v = patch.region[1] + (k / PATCH_NODES) as f32 * patch.region[2];
+            checked += 1;
+            // Only columns whose surface is on this face count; others belong to a neighboring face.
+            if height < u.abs().max(v.abs()) {
+                continue;
+            }
+            on_face += 1;
+            let face = patch.face[0];
+            // How far `lp_radius` at height `h` in this column is below the terrain there (positive = solid).
+            let gap = |h: f32| {
+                let point = face_direction(face, [u / h, v / h]).map(|x| x * h);
+                let terrain = gpu.preview_surface(patch.generation, face, [u / h, v / h], 0.0, 1)[0].surface_radius;
+                terrain - render::lp_radius(point)
+            };
+            // The returned height must be solid, with air half a block above it.
+            let (below, above) = (gap(height - 0.01), gap(height + 0.5));
+            if below < -0.05 || above >= 0.0 {
+                bad += 1;
+                if std::env::var("DEBUG_PATCH").is_ok() {
+                    println!("  face {face} u {u:.0} v {v:.0}: height {height:.2}, gap below {below:.2}, gap above {above:.2}");
+                }
+            }
         }
     }
     println!(
-        "patch-check: {} patches x {} nodes; largest surface difference vs the preview shader: {worst:.4} blocks",
-        patches.len(),
-        PATCH_NODES * PATCH_NODES
+        "patch-check: {checked} columns checked, {on_face} on their face, {bad} whose height isn't the top of the terrain (solid there, air half a block up)"
     );
-    assert!(worst < 0.5, "surface_patches.wesl disagrees with the preview shader");
+    assert!(on_face > checked / 4, "too few columns landed on their face");
+    assert!(bad == 0, "some column heights are not the top of the terrain");
 }

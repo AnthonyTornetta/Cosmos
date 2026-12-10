@@ -1,4 +1,4 @@
-//! GPU worker that evaluates biosphere surfaces on square grids of directions ("patches").
+//! GPU worker that finds terrain column heights on square grids of block columns ("patches").
 //!
 //! Runs `surface_patches.wesl`, which the server assembles and sends along with the other
 //! biosphere shaders.
@@ -10,13 +10,13 @@ use cosmos_core::structure::planet::generation::terrain_generation::{
     GRAD_TABLE, GenerationParams, GpuPermutationTable, U32Vec4, WORKGROUP_SIZE,
 };
 
-/// Quads along each side of a patch.
+/// Columns along each side of a patch.
 pub const PATCH_QUADS: usize = 32;
-/// Grid nodes along each side of a patch: one per vertex, plus a border node on each side so
-/// edge normals can be computed.
+/// Columns evaluated along each side of a patch: the patch's own, plus a border column on each
+/// side so the patch knows its neighbors' heights.
 ///
 /// Must match `PATCH_NODES` in `surface_patches.wesl`.
-pub const PATCH_NODES: usize = PATCH_QUADS + 3;
+pub const PATCH_NODES: usize = PATCH_QUADS + 2;
 /// Patches evaluated per GPU dispatch.
 ///
 /// Must match `MAX_PATCHES` in `surface_patches.wesl`.
@@ -32,7 +32,8 @@ const TOTAL_NODES: usize = NODES_PER_PATCH * MAX_PATCHES;
 pub struct PatchParams {
     /// The planet's generation parameters. Only the seed, sea level and biosphere are used.
     pub generation: GenerationParams,
-    /// xy: face coordinates of node (0, 0). z: distance between neighboring nodes in face coordinates.
+    /// xy: planet-local block coordinates (along the face's two other axes) of column (0, 0).
+    /// z: distance between neighboring columns in blocks.
     pub region: Vec4,
     /// x: the face (+X, -X, +Y, -Y, +Z, -Z).
     pub face: U32Vec4,
@@ -40,9 +41,10 @@ pub struct PatchParams {
 
 #[derive(Default, Debug, ShaderType, Pod, Zeroable, Clone, Copy, PartialEq)]
 #[repr(C)]
-/// The surface in one direction. Mirrors `SurfaceNode` in `surface_lattice.wesl`.
+/// The terrain at the top of one column. Mirrors `SurfaceNode` in `surface_lattice.wesl`.
 pub struct SurfaceNode {
-    /// `lp_radius` of the terrain surface in this direction (`Planet::surface_distance` on the CPU).
+    /// The column's top: the height along the face's axis (outward) of the highest solid point, or
+    /// 0 if the column never reaches terrain.
     pub surface_radius: f32,
     /// Biome temperature parameter, 0 to 100.
     pub temperature: f32,

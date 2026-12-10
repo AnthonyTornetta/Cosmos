@@ -1,28 +1,29 @@
-//! Draws planets as heightfields: a quadtree of terrain patches on each cube face, refined near the
-//! camera.
+//! Draws distant planet terrain as block columns: a quadtree of patches on each cube face, refined
+//! near the camera.
 //!
-//! Patch heights come from the same biosphere surface function that generates voxel chunks
-//! (`surface_patches.wesl`), so the heightfield matches the real terrain. Close to the camera,
-//! where the voxel LOD draws terrain (see [`super::lods::MAX_VOXEL_LOD_SCALE`]), patches leave
-//! holes for the voxels.
+//! This continues the voxel LOD past its largest scale (see [`super::lods::MAX_VOXEL_LOD_SCALE`]):
+//! each patch is a grid of columns of cubes 16, 32, 64, ... blocks wide, aligned with the voxel
+//! grid and drawn with the same block textures and LOD material. Column heights come from the same
+//! biosphere surface function that generates voxel chunks (`surface_patches.wesl`), quantized the
+//! way the voxel LOD quantizes blocks. Where the voxel LOD already draws terrain, patches leave the
+//! columns out.
 
 use std::{collections::VecDeque, sync::Arc};
 
 use bevy::{
-    asset::RenderAssetUsages,
-    light::{NotShadowCaster, NotShadowReceiver},
-    mesh::{Indices, PrimitiveTopology},
+    light::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
 use bevy_app_compute::prelude::{AppComputeWorker, AppComputeWorkerPlugin, BevyEasyComputeSet};
 use cosmos_core::{
-    block::Block,
+    block::{Block, block_direction::BlockDirection, block_face::BlockFace, block_rotation::BlockRotation},
     ecs::NeedsDespawned,
-    registry::{Registry, identifiable::Identifiable},
+    registry::{ReadOnlyRegistry, Registry, identifiable::Identifiable},
     state::GameState,
     structure::{
         Structure,
+        chunk::BlockInfo,
         lod::LodComponent,
         planet::{
             Planet,
@@ -37,7 +38,13 @@ use cosmos_core::{
 };
 use rayon::prelude::*;
 
-use crate::rendering::MainCamera;
+use crate::{
+    asset::{
+        asset_loading::{BlockNeighbors, BlockTextureIndex},
+        materials::{AddMaterialMessage, MaterialDefinition, MaterialType},
+    },
+    rendering::{BlockMeshRegistry, LodMeshBuilder, MainCamera, MeshBuilder, ReadOnlyBlockMeshRegistry},
+};
 
 use super::lods::voxel_lod_coverage;
 
@@ -45,7 +52,7 @@ mod mesh;
 mod quadtree;
 mod worker;
 
-use mesh::{PatchContext, PatchMesh, build_patch_mesh};
+use mesh::{FaceBlock, PatchContext, PatchFaces, build_patch_faces};
 use quadtree::{NodeKey, max_level, select};
 use worker::{MAX_PATCHES, NODES_PER_PATCH, PatchParams, SurfaceNode, SurfacePatchWorker};
 
@@ -55,7 +62,7 @@ const UNUSED_PATCH_LIFETIME_SECS: f32 = 10.0;
 struct PatchState {
     /// GPU samples, kept so the mesh can be rebuilt when the voxel LOD's area changes.
     samples: Option<Arc<Vec<SurfaceNode>>>,
-    /// The mesh entity. `Some` once the patch can be drawn.
+    /// The patch's entity (its meshes are children). `Some` once the patch can be drawn.
     entity: Option<Entity>,
     /// Waiting for (or being evaluated by) the GPU.
     requested: bool,
@@ -80,19 +87,6 @@ struct PatchQueue {
     in_flight: Vec<(Entity, NodeKey)>,
 }
 
-#[derive(Resource)]
-struct SurfaceMaterial(Handle<StandardMaterial>);
-
-fn create_material(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.95,
-        reflectance: 0.05,
-        ..Default::default()
-    });
-    commands.insert_resource(SurfaceMaterial(material));
-}
-
 fn add_planet_surface(mut commands: Commands, q_planets: Query<Entity, (With<Planet>, With<BiosphereMarker>, Without<PlanetSurface>)>) {
     for entity in &q_planets {
         commands.entity(entity).insert(PlanetSurface::default());
@@ -102,6 +96,10 @@ fn add_planet_surface(mut commands: Commands, q_planets: Query<Entity, (With<Pla
 /// Sea level as the server's chunk generation uses it.
 fn sea_level(structure: &Structure, biosphere: &Biosphere) -> f32 {
     biosphere.sea_level(structure.block_dimensions().x) as f32
+}
+
+fn planet_blocks(structure: &Structure) -> f32 {
+    structure.block_dimensions().x as f32
 }
 
 /// How often each planet's voxel LOD area is checked. The LOD renderer marks nodes as meshed
@@ -142,7 +140,7 @@ fn update_voxel_coverage(
             if patch.samples.is_none() {
                 continue;
             }
-            let (center, radius) = key.bounds(sea);
+            let (center, radius) = key.bounds(planet_blocks(structure), sea);
             if changed.iter().any(|(min, max)| center.clamp(*min, *max).distance(center) <= radius) {
                 patch.needs_mesh = true;
             }
@@ -172,7 +170,8 @@ fn select_patches(
         let sea = sea_level(structure, biosphere);
         let camera_local = planet_transform.affine().inverse().transform_point3(camera.translation());
 
-        let selection = select(camera_local, sea, max_level(sea), |key| {
+        let blocks = planet_blocks(structure);
+        let selection = select(camera_local, blocks, sea, max_level(blocks), |key| {
             surface.patches.get(&key).is_some_and(|p| p.entity.is_some())
         });
 
@@ -209,16 +208,11 @@ fn select_patches(
         let mut keep: HashSet<NodeKey> = HashSet::new();
         for key in &selection.visible {
             let mut k = *key;
-            while k.level > 0 {
-                k = NodeKey {
-                    face: k.face,
-                    level: k.level - 1,
-                    x: k.x / 2,
-                    y: k.y / 2,
-                };
-                if !keep.insert(k) {
+            while let Some(parent) = k.parent() {
+                if !keep.insert(parent) {
                     break;
                 }
+                k = parent;
             }
         }
         surface.patches.retain(|key, patch| {
@@ -254,8 +248,8 @@ fn send_patches_to_gpu(
             continue;
         };
 
-        let spacing = key.span() / worker::PATCH_QUADS as f32;
-        let [u, v] = key.corner();
+        let spacing = key.cell_size(planet_blocks(structure));
+        let [u, v] = key.corner(planet_blocks(structure));
         params[batch.len()] = PatchParams {
             generation: GenerationParams {
                 chunk_coords: Vec4::ZERO,
@@ -264,7 +258,7 @@ fn send_patches_to_gpu(
                 scale: Vec4::ONE,
                 biosphere_id: U32Vec4::splat(biosphere.id() as u32),
             },
-            // Node (0, 0) is the border node one step outside the patch's corner.
+            // Column (0, 0) is the border column one step outside the patch's corner.
             region: Vec4::new(u - spacing, v - spacing, spacing, 0.0),
             face: U32Vec4::splat(key.face as u32),
         };
@@ -304,42 +298,113 @@ fn read_patches_from_gpu(
     }
 }
 
-/// sRGB color for terrain of a biome, before slope shading.
-fn biome_color(unlocalized_name: &str) -> Color {
-    match unlocalized_name {
-        "cosmos:plains" => Color::srgb(0.33, 0.52, 0.22),
-        "cosmos:desert" => Color::srgb(0.84, 0.76, 0.52),
-        // Beaches and the sea floor next to the coast.
-        "cosmos:ocean" => Color::srgb(0.78, 0.72, 0.52),
-        "cosmos:ice" => Color::srgb(0.86, 0.91, 0.96),
-        "cosmos:molten" => Color::srgb(0.24, 0.12, 0.09),
-        _ => Color::srgb(0.5, 0.5, 0.5),
+/// The block rotation of terrain on planet face `face` (+X, -X, +Y, -Y, +Z, -Z): blocks' tops
+/// point away from the planet, like `Planet::planet_face_relative` orients generated blocks.
+fn face_rotation(face: u8) -> BlockRotation {
+    let block_face = match face {
+        0 => BlockFace::Right,
+        1 => BlockFace::Left,
+        2 => BlockFace::Top,
+        3 => BlockFace::Bottom,
+        4 => BlockFace::Back,
+        _ => BlockFace::Front,
+    };
+    block_face.into()
+}
+
+/// The block registries needed to turn faces into meshes.
+struct BlockMeshing<'a> {
+    meshes: &'a BlockMeshRegistry,
+    textures: &'a Registry<BlockTextureIndex>,
+    lod_material: &'a MaterialDefinition,
+}
+
+/// Builds `patch`'s faces into one mesh per texture-array dimension, relative to `origin`.
+///
+/// Each face is drawn like a voxel LOD block face of the same size: the block's face model,
+/// rotated so the block's top points away from the planet, scaled to the cube, using the block's
+/// LOD texture.
+fn build_patch_meshes<'a>(
+    face: u8,
+    patch: &PatchFaces,
+    origin: Vec3,
+    block_for: impl Fn(FaceBlock) -> Option<&'a Block>,
+    meshing: &BlockMeshing,
+) -> Vec<(u32, Mesh)> {
+    let rotation = face_rotation(face);
+    let quat = rotation.as_quat();
+    let mut block_info = BlockInfo::default();
+    block_info.set_rotation(rotation);
+
+    let mut builders: HashMap<u32, LodMeshBuilder> = HashMap::default();
+    for column_face in &patch.faces {
+        let Some(block) = block_for(column_face.block) else {
+            continue;
+        };
+        let block_face = rotation.block_face_pointing(BlockDirection::from_vec3(column_face.direction));
+        // Only blocks modeled face by face can be drawn one face at a time.
+        let Some(mesh_info) = meshing.meshes.get_value(block).and_then(|m| m.info_for_face(block_face, false)) else {
+            continue;
+        };
+        let mut mesh_info = mesh_info.clone();
+        for position in mesh_info.positions.iter_mut() {
+            *position = (quat * (Vec3::from(*position) * patch.cell)).into();
+        }
+        for normal in mesh_info.normals.iter_mut() {
+            *normal = (quat * Vec3::from(*normal)).into();
+        }
+
+        let Some(texture) = meshing
+            .textures
+            .from_id(block.unlocalized_name())
+            .or_else(|| meshing.textures.from_id("missing"))
+        else {
+            continue;
+        };
+        let image = texture
+            .atlas_index_for_lod(BlockNeighbors::empty())
+            .unwrap_or_else(|| texture.atlas_index_from_face(block_face, BlockNeighbors::empty(), block_info));
+        let additional_info = meshing.lod_material.add_material_data(block.id(), &mesh_info);
+
+        builders.entry(image.dimension_index).or_default().add_mesh_information(
+            &mesh_info,
+            column_face.center - origin,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            image.texture_index,
+            additional_info,
+        );
     }
+
+    builders
+        .into_iter()
+        .map(|(dimension, builder)| (dimension, builder.build_mesh()))
+        .collect()
 }
 
-/// Color of a biosphere's sea, from the block that fills it.
-fn sea_color(sea_block: &str) -> Color {
-    match sea_block {
-        "cosmos:lava" => Color::srgb(0.95, 0.35, 0.05),
-        _ => Color::srgb(0.12, 0.28, 0.55),
-    }
-}
-
-fn to_vertex_color(color: Color) -> [f32; 4] {
-    color.to_linear().to_f32_array()
-}
-
-fn build_patch_meshes(
+fn update_patch_meshes(
     mut commands: Commands,
     mut q_planets: Query<(Entity, &Structure, &BiosphereMarker, &mut PlanetSurface)>,
     biospheres: Res<Registry<Biosphere>>,
     biosphere_biomes: Res<Registry<BiosphereBiomesRegistry>>,
     biomes: Res<Registry<Biome>>,
     blocks: Res<Registry<Block>>,
-    material: Res<SurfaceMaterial>,
+    block_meshes: Res<ReadOnlyBlockMeshRegistry>,
+    block_textures: Res<ReadOnlyRegistry<BlockTextureIndex>>,
+    materials: Res<ReadOnlyRegistry<MaterialDefinition>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut add_material: MessageWriter<AddMaterialMessage>,
 ) {
-    let rock = Color::srgb(0.42, 0.40, 0.38);
+    let block_meshes = block_meshes.registry();
+    let block_textures = block_textures.registry();
+    let materials = materials.registry();
+    let Some(lod_material) = materials.from_id("cosmos:lod") else {
+        return;
+    };
+    let meshing = BlockMeshing {
+        meshes: &block_meshes,
+        textures: &block_textures,
+        lod_material,
+    };
 
     for (planet_entity, structure, biosphere_marker, mut surface) in &mut q_planets {
         let todo: Vec<(NodeKey, Arc<Vec<SurfaceNode>>)> = surface
@@ -359,60 +424,60 @@ fn build_patch_meshes(
             continue;
         };
         let sea_block = biosphere.sea_level_block().and_then(|b| blocks.from_id(b));
+        let sea = sea_level(structure, biosphere);
+        let planet_blocks = planet_blocks(structure);
 
-        let color = |s: &SurfaceNode, steepness: f32| {
-            let biome = this_biomes.ideal_biome_for(
-                BiomeParameters {
-                    ideal_temperature: s.temperature.clamp(0.0, 99.9),
-                    ideal_humidity: s.humidity.clamp(0.0, 99.9),
-                    ideal_elevation: s.elevation.clamp(0.0, 100.0),
-                },
-                &biomes,
-            );
-            let base = biome_color(biome.unlocalized_name());
-            // Steep ground shows bare rock.
-            let rockiness = ((steepness - 0.25) / 0.25).clamp(0.0, 1.0);
-            to_vertex_color(base.mix(&rock, rockiness))
-        };
         let context = PatchContext {
-            sea_level: sea_level(structure, biosphere),
+            planet_blocks,
+            sea_level: sea,
             has_sea: sea_block.is_some(),
             voxel_coverage: &surface.voxel_coverage,
-            color: &color,
-            sea_color: to_vertex_color(sea_color(sea_block.map(|b| b.unlocalized_name()).unwrap_or_default())),
         };
 
-        let built: Vec<(NodeKey, PatchMesh)> = todo
+        let built: Vec<(NodeKey, Vec3, Vec<(u32, Mesh)>)> = todo
             .par_iter()
-            .map(|(key, samples)| (*key, build_patch_mesh(*key, samples, &context)))
+            .map(|(key, samples)| {
+                let faces = build_patch_faces(*key, samples, &context);
+                let block_for = |block: FaceBlock| match block {
+                    FaceBlock::Sea => sea_block,
+                    FaceBlock::Land { sample, depth } => {
+                        let s = &samples[sample];
+                        let biome = this_biomes.ideal_biome_for(
+                            BiomeParameters {
+                                ideal_temperature: s.temperature.clamp(0.0, 99.9),
+                                ideal_humidity: s.humidity.clamp(0.0, 99.9),
+                                ideal_elevation: s.elevation.clamp(0.0, 100.0),
+                            },
+                            &biomes,
+                        );
+                        Some(biome.block_layers().block_for_depth(depth as u64))
+                    }
+                };
+                let origin = key.bounds(planet_blocks, sea).0;
+                (*key, origin, build_patch_meshes(key.face, &faces, origin, block_for, &meshing))
+            })
             .collect();
 
-        for (key, patch_mesh) in built {
+        for (key, origin, patch_meshes) in built {
             let Some(patch) = surface.patches.get_mut(&key) else {
                 continue;
             };
             patch.needs_mesh = false;
 
-            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, patch_mesh.positions);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, patch_mesh.normals);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, patch_mesh.colors);
-            mesh.insert_indices(Indices::U32(patch_mesh.indices));
-            let mesh = meshes.add(mesh);
-
-            // Replacing a mesh keeps the entity (and its visibility); new patches start hidden
-            // until the next selection shows them.
+            // The patch entity holds the position and visibility; its children are the meshes.
+            // New patches start hidden until the next selection shows them.
             let entity = match patch.entity {
-                Some(entity) => entity,
+                Some(entity) => {
+                    commands.entity(entity).despawn_related::<Children>();
+                    entity
+                }
                 None => {
                     let entity = commands
                         .spawn((
                             Name::new(format!("Surface patch {key:?}")),
+                            Transform::from_translation(origin),
                             Visibility::Hidden,
-                            NotShadowCaster,
-                            NotShadowReceiver,
                             DespawnWithStructure,
-                            MeshMaterial3d(material.0.clone()),
                         ))
                         .id();
                     commands.entity(planet_entity).add_child(entity);
@@ -420,9 +485,25 @@ fn build_patch_meshes(
                     entity
                 }
             };
-            commands
-                .entity(entity)
-                .insert((Mesh3d(mesh), Transform::from_translation(patch_mesh.origin)));
+
+            for (dimension, mesh) in patch_meshes {
+                let child = commands
+                    .spawn((
+                        Mesh3d(meshes.add(mesh)),
+                        Transform::default(),
+                        Visibility::Inherited,
+                        NotShadowCaster,
+                        DespawnWithStructure,
+                    ))
+                    .id();
+                commands.entity(entity).add_child(child);
+                add_material.write(AddMaterialMessage {
+                    entity: child,
+                    add_material_id: lod_material.id(),
+                    texture_dimensions_index: dimension,
+                    material_type: MaterialType::FarAway,
+                });
+            }
         }
     }
 }
@@ -434,7 +515,6 @@ fn reset_patch_queue(mut commands: Commands) {
 pub(super) fn register(app: &mut App) {
     app.add_plugins(AppComputeWorkerPlugin::<SurfacePatchWorker>::default())
         .init_resource::<PatchQueue>()
-        .add_systems(Startup, create_material)
         .add_systems(OnExit(GameState::LoadingWorld), worker::add_surface_patch_worker)
         .add_systems(
             OnEnter(GameState::Playing),
@@ -448,7 +528,7 @@ pub(super) fn register(app: &mut App) {
                 select_patches,
                 send_patches_to_gpu,
                 read_patches_from_gpu,
-                build_patch_meshes,
+                update_patch_meshes,
             )
                 .chain()
                 .before(BevyEasyComputeSet::ExtractPipelines)

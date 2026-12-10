@@ -20,11 +20,7 @@ const TEMPLATES: [(&str, &str, &str); 2] = [
     // Voxel chunk generation, used by the server and clients.
     ("cosmos/shaders/biosphere/main.wesl", "main.wesl", "columns[idx]"),
     // Surface heightfield patches, used by clients to draw planets from afar.
-    (
-        "cosmos/shaders/biosphere/surface_patches.wesl",
-        "surface_patches.wesl",
-        "patch_nodes[idx]",
-    ),
+    ("cosmos/shaders/biosphere/surface_patches.wesl", "surface_patches.wesl", "surface"),
 ];
 
 fn assemble_shaders(mut commands: Commands, registered_biospheres: Res<Registry<Biosphere>>) {

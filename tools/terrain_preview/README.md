@@ -45,8 +45,9 @@ near cube edges and corners.
 `planet` also prints where the highest point is, in a form you can pass to `patch` or `slice`.
 
 - `patch-check`: runs the game's `surface_patches.wesl`, which clients use to draw planets from
-  afar, with buffers bound the way the client binds them. It compares 64 random patches against
-  the preview shader and fails if they differ by 0.5 blocks or more.
+  afar as block columns, with buffers bound the way the client binds them. For random columns it
+  evaluates the terrain directly and checks there is solid ground at each returned column height
+  and air half a block above it.
 
 ## Options for every command
 

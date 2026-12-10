@@ -1,304 +1,377 @@
-//! Builds the triangle mesh for one surface patch from its GPU samples.
+//! Turns a patch's column heights into the block faces to draw.
+//!
+//! Each column is a stack of cubes `cell` blocks wide, like a voxel LOD block of that size, and is
+//! quantized the same way the voxel LOD is: a cell is solid if the terrain sample at its corner
+//! closest to negative infinity on every axis is solid. Only the top face and the side faces that
+//! are exposed to lower neighbors are emitted.
 
 use bevy::math::Vec3;
-use cosmos_core::structure::planet::Planet;
 
 use super::{
-    quadtree::{NodeKey, face_direction},
-    worker::{PATCH_NODES, PATCH_QUADS, SurfaceNode},
+    quadtree::{NodeKey, PATCH_CELLS, face_point, height_at_radius},
+    worker::{PATCH_NODES, SurfaceNode},
 };
 
-/// Inside regions drawn by the voxel LOD, patch vertices are lowered by this many blocks so the
-/// voxels win where both overlap.
-pub const VOXEL_OVERLAP_SINK: f32 = 3.0;
+/// Side faces never go more than this many cells down. Deeper drops (only at cube edges) are
+/// covered from the neighboring face.
+const MAX_SIDE_CELLS: u32 = 64;
 
-/// A patch's mesh, ready to be turned into a Bevy mesh.
-#[derive(Debug, Default)]
-pub struct PatchMesh {
-    /// Planet-local position the vertex positions are relative to (keeps f32 precision).
-    pub origin: Vec3,
-    /// Vertex positions, relative to `origin`.
-    pub positions: Vec<[f32; 3]>,
-    /// Unit vertex normals.
-    pub normals: Vec<[f32; 3]>,
-    /// Linear RGBA vertex colors.
-    pub colors: Vec<[f32; 4]>,
-    /// Triangle list, counter-clockwise seen from outside the planet.
-    pub indices: Vec<u32>,
+/// Which block a face belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FaceBlock {
+    /// Terrain at `depth` blocks below the column's top, with the biome of sample `sample`.
+    Land { sample: usize, depth: u32 },
+    /// The planet's sea.
+    Sea,
 }
 
-/// Everything about a planet that affects its patch meshes.
+/// One block face to draw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnFace {
+    /// Which block this face belongs to.
+    pub block: FaceBlock,
+    /// Planet-local center of the cube this face belongs to.
+    pub center: Vec3,
+    /// Unit, axis-aligned direction the face points.
+    pub direction: Vec3,
+}
+
+/// Everything about a planet that affects its patches.
 pub struct PatchContext<'a> {
+    /// The planet's width in blocks.
+    pub planet_blocks: f32,
     /// Sea level radius in blocks (as `Planet::surface_distance` measures).
     pub sea_level: f32,
     /// Whether the planet has a sea that fills everything below sea level.
     pub has_sea: bool,
     /// Planet-local boxes (min, max) drawn by the voxel LOD.
     pub voxel_coverage: &'a [(Vec3, Vec3)],
-    /// Color for a sample. `steepness` is 0 for flat ground and 1 for a vertical cliff, relative to
-    /// the planet's smooth surface.
-    pub color: &'a (dyn Fn(&SurfaceNode, f32) -> [f32; 4] + Sync),
-    /// Color of the sea's surface.
-    pub sea_color: [f32; 4],
+}
+
+/// A patch's faces: every cube in it is `cell` blocks wide.
+#[derive(Debug, Default)]
+pub struct PatchFaces {
+    /// Width of every cube in blocks.
+    pub cell: f32,
+    /// Faces to draw.
+    pub faces: Vec<ColumnFace>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Column {
+    /// This column's top is on this patch's face (otherwise it belongs to a neighboring face).
+    on_face: bool,
+    /// Outer edge of the top terrain cell, along the face's axis.
+    land_top: f32,
+    /// Outer edge of the top cell including sea.
+    top: f32,
+    /// The voxel LOD draws this column instead.
+    covered: bool,
 }
 
 fn in_coverage(p: Vec3, coverage: &[(Vec3, Vec3)]) -> bool {
     coverage.iter().any(|(min, max)| p.cmpge(*min).all() && p.cmple(*max).all())
 }
 
-/// Moves `p` toward the planet's center until its `surface_distance` is `blocks` smaller.
-fn lower(p: Vec3, blocks: f32) -> Vec3 {
-    let r = Planet::surface_distance(p);
-    p * ((r - blocks) / r)
-}
-
-/// Outward normal of the smooth rounded-cube surface (no terrain) through `p`.
-fn base_normal(p: Vec3) -> Vec3 {
-    let m = p.abs().max_element();
-    let n = p / m;
-    Vec3::new(
-        n.x.signum() * n.x.abs().powi(9),
-        n.y.signum() * n.y.abs().powi(9),
-        n.z.signum() * n.z.abs().powi(9),
-    )
-    .normalize()
-}
-
-/// Builds the mesh for `key` from its `PATCH_NODES` x `PATCH_NODES` samples.
+/// Outer edge (along the face's axis) of the outermost solid cell for a column whose top is at
+/// `height`.
 ///
-/// Sample (i, j) is at face coordinates `corner + (i - 1, j - 1) * spacing`, so samples 1..=33
-/// are the vertices and the outer ring is only used for normals.
-pub fn build_patch_mesh(key: NodeKey, samples: &[SurfaceNode], context: &PatchContext) -> PatchMesh {
+/// Cells are sampled at their corner closest to negative infinity, like voxel blocks. On a
+/// positive face that's the cell's inner edge, so the outermost solid cell reaches one cell past
+/// the sample; on a negative face it's the cell's outer edge.
+fn quantize(height: f32, cell: f32, positive_face: bool) -> f32 {
+    ((height / cell).floor() + if positive_face { 1.0 } else { 0.0 }) * cell
+}
+
+/// The faces to draw for `key`, from its `PATCH_NODES` x `PATCH_NODES` column samples.
+///
+/// Sample (i, j) is the column at `corner + (i - 1, j - 1) * cell`, so samples 1..=32 are the
+/// patch's columns and the outer ring are its neighbors.
+pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchContext) -> PatchFaces {
     debug_assert_eq!(samples.len(), PATCH_NODES * PATCH_NODES);
 
-    let [u0, v0] = key.corner();
-    let spacing = key.span() / PATCH_QUADS as f32;
-    let sample = |i: usize, j: usize| &samples[j * PATCH_NODES + i];
+    let cell = key.cell_size(context.planet_blocks);
+    let [u0, v0] = key.corner(context.planet_blocks);
+    let positive = key.face % 2 == 0;
+    let uv_of = |i: usize, j: usize| [u0 + (i as f32 - 1.0) * cell, v0 + (j as f32 - 1.0) * cell];
 
-    // Where each sample's surface is, before any lowering for voxel overlap.
-    let points: Vec<Vec3> = (0..PATCH_NODES * PATCH_NODES)
+    let columns: Vec<Column> = (0..PATCH_NODES * PATCH_NODES)
         .map(|idx| {
             let (i, j) = (idx % PATCH_NODES, idx / PATCH_NODES);
-            let dir = face_direction(key.face, [u0 + (i as f32 - 1.0) * spacing, v0 + (j as f32 - 1.0) * spacing]);
-            let mut radius = samples[idx].surface_radius;
+            let uv = uv_of(i, j);
+            let height = samples[idx].surface_radius;
+            let on_face = height > 0.0 && height >= uv[0].abs().max(uv[1].abs());
+            let land_top = quantize(height, cell, positive);
+
+            let mut top = land_top;
             if context.has_sea {
-                radius = radius.max(context.sea_level);
+                let sea_height = height_at_radius(uv, context.sea_level);
+                if sea_height > height {
+                    top = top.max(quantize(sea_height, cell, positive));
+                }
             }
-            dir * (radius / Planet::surface_distance(dir))
+            let center_uv = [uv[0] + cell / 2.0, uv[1] + cell / 2.0];
+            let covered = in_coverage(face_point(key.face, center_uv, top - cell / 2.0), context.voxel_coverage);
+            Column {
+                on_face,
+                land_top,
+                top,
+                covered,
+            }
         })
         .collect();
-    let point = |i: usize, j: usize| points[j * PATCH_NODES + i];
+    let column = |i: usize, j: usize| columns[j * PATCH_NODES + i];
 
-    let vertices_per_side = PATCH_QUADS + 1;
-    let origin = point(PATCH_NODES / 2, PATCH_NODES / 2);
+    // Unit vectors for outward and the four sideways directions on this face.
+    let up = face_point(key.face, [0.0, 0.0], 1.0);
+    let along_u = face_point(key.face, [1.0, 0.0], 0.0);
+    let along_v = face_point(key.face, [0.0, 1.0], 0.0);
 
-    let mut mesh = PatchMesh {
-        origin,
-        ..Default::default()
-    };
+    let mut faces = Vec::new();
+    for j in 1..=PATCH_CELLS {
+        for i in 1..=PATCH_CELLS {
+            let col = column(i, j);
+            if !col.on_face {
+                continue;
+            }
+            let uv = uv_of(i, j);
+            let center_uv = [uv[0] + cell / 2.0, uv[1] + cell / 2.0];
+            // Cube k counts down from the top: it spans `top - (k + 1) * cell .. top - k * cell`.
+            let cube_center = |k: u32| face_point(key.face, center_uv, col.top - (k as f32 + 0.5) * cell);
 
-    let mut covered = Vec::with_capacity(vertices_per_side * vertices_per_side);
-    for j in 1..=vertices_per_side {
-        for i in 1..=vertices_per_side {
-            let p = point(i, j);
-            let is_covered = in_coverage(p, context.voxel_coverage);
-            covered.push(is_covered);
+            if col.covered {
+                continue;
+            }
 
-            let normal = (point(i + 1, j) - point(i - 1, j))
-                .cross(point(i, j + 1) - point(i, j - 1))
-                .normalize_or_zero();
-            let normal = if normal.dot(p) < 0.0 { -normal } else { normal };
-            let steepness = 1.0 - normal.dot(base_normal(p)).clamp(0.0, 1.0);
-
-            let s = sample(i, j);
-            let underwater = context.has_sea && s.surface_radius < context.sea_level;
-            let color = if underwater {
-                context.sea_color
-            } else {
-                (context.color)(s, steepness)
+            let sample = j * PATCH_NODES + i;
+            let block_of = |k: u32| {
+                let cube_top = col.top - k as f32 * cell;
+                if cube_top > col.land_top {
+                    FaceBlock::Sea
+                } else {
+                    FaceBlock::Land {
+                        sample,
+                        depth: (col.land_top - cube_top) as u32,
+                    }
+                }
             };
 
-            let lowered = if is_covered { lower(p, VOXEL_OVERLAP_SINK) } else { p };
-            mesh.positions.push((lowered - origin).to_array());
-            mesh.normals.push(normal.to_array());
-            mesh.colors.push(color);
-        }
-    }
+            faces.push(ColumnFace {
+                block: block_of(0),
+                center: cube_center(0),
+                direction: up,
+            });
 
-    // Winding: the grid's (i, j) axes are right- or left-handed depending on the face.
-    let du = point(2, 1) - point(1, 1);
-    let dv = point(1, 2) - point(1, 1);
-    let flip = du.cross(dv).dot(point(1, 1)) < 0.0;
+            for (di, dj, direction) in [(1, 0, along_u), (-1i32, 0, -along_u), (0, 1, along_v), (0, -1i32, -along_v)] {
+                let (ni, nj) = ((i as i32 + di) as usize, (j as i32 + dj) as usize);
+                let neighbor = column(ni, nj);
+                let mut neighbor_top = if neighbor.on_face {
+                    neighbor.top
+                } else {
+                    // The neighbor belongs to another face: the terrain there continues around the
+                    // cube edge, so drop the wall down to the edge's diagonal.
+                    let n_uv = uv_of(ni, nj);
+                    n_uv[0].abs().max(n_uv[1].abs()) - cell
+                };
+                let at_patch_edge = ni == 0 || nj == 0 || ni == PATCH_NODES - 1 || nj == PATCH_NODES - 1;
+                if at_patch_edge {
+                    // A neighboring patch may use bigger cells; go one cell deeper to cover the seam.
+                    neighbor_top -= cell;
+                }
+                if neighbor.covered {
+                    // The voxel LOD's smaller blocks there can sit up to a cell lower than this
+                    // column's quantized estimate; go deeper so no gap shows between them.
+                    neighbor_top -= 2.0 * cell;
+                }
 
-    let vertex = |i: usize, j: usize| (j * vertices_per_side + i) as u32;
-    let push_quad = |indices: &mut Vec<u32>, a: u32, b: u32, c: u32, d: u32| {
-        // a = (i, j), b = (i + 1, j), c = (i, j + 1), d = (i + 1, j + 1)
-        if flip {
-            indices.extend([a, c, b, b, c, d]);
-        } else {
-            indices.extend([a, b, c, b, d, c]);
-        }
-    };
-
-    for j in 0..PATCH_QUADS {
-        for i in 0..PATCH_QUADS {
-            let corners = [vertex(i, j), vertex(i + 1, j), vertex(i, j + 1), vertex(i + 1, j + 1)];
-            // Skip quads entirely inside the voxel LOD's area; keep the ones that only touch it so
-            // the patch overlaps the voxels instead of leaving gaps.
-            if corners.iter().all(|v| covered[*v as usize]) {
-                continue;
+                let mut k = 0;
+                while k < MAX_SIDE_CELLS && col.top - (k as f32 + 1.0) * cell >= neighbor_top - 0.01 {
+                    faces.push(ColumnFace {
+                        block: block_of(k),
+                        center: cube_center(k),
+                        direction,
+                    });
+                    k += 1;
+                }
             }
-            push_quad(&mut mesh.indices, corners[0], corners[1], corners[2], corners[3]);
         }
     }
 
-    // Skirts: a strip hanging down from each edge, hiding cracks against neighbors of a different level.
-    let skirt_depth = (key.width_blocks(context.sea_level) / 16.0).max(4.0);
-    let edges: [Vec<(usize, usize)>; 4] = [
-        (0..vertices_per_side).map(|i| (i, 0)).collect(),
-        (0..vertices_per_side).map(|i| (i, PATCH_QUADS)).collect(),
-        (0..vertices_per_side).map(|j| (0, j)).collect(),
-        (0..vertices_per_side).map(|j| (PATCH_QUADS, j)).collect(),
-    ];
-    for edge in edges {
-        let first_skirt = mesh.positions.len() as u32;
-        for &(i, j) in &edge {
-            let v = vertex(i, j) as usize;
-            let p = Vec3::from(mesh.positions[v]) + origin;
-            mesh.positions.push((lower(p, skirt_depth) - origin).to_array());
-            mesh.normals.push(mesh.normals[v]);
-            mesh.colors.push(mesh.colors[v]);
-        }
-        for k in 0..edge.len() - 1 {
-            let (a, b) = (vertex(edge[k].0, edge[k].1), vertex(edge[k + 1].0, edge[k + 1].1));
-            if covered[a as usize] && covered[b as usize] {
-                continue;
-            }
-            let (sa, sb) = (first_skirt + k as u32, first_skirt + k as u32 + 1);
-            // Both windings: skirts are seen from either side depending on the edge.
-            mesh.indices.extend([a, sa, b, b, sa, sb, a, b, sa, b, sb, sa]);
-        }
-    }
-
-    mesh
+    PatchFaces { cell, faces }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cosmos_core::structure::planet::Planet;
 
+    const BLOCKS: f32 = 8192.0;
     const SEA: f32 = 3072.0;
-
-    fn flat_samples(height: f32) -> Vec<SurfaceNode> {
-        vec![
-            SurfaceNode {
-                surface_radius: SEA + height,
-                temperature: 50.0,
-                humidity: 50.0,
-                elevation: 50.0,
-            };
-            PATCH_NODES * PATCH_NODES
-        ]
-    }
 
     fn context(coverage: &[(Vec3, Vec3)]) -> PatchContext<'_> {
         PatchContext {
+            planet_blocks: BLOCKS,
             sea_level: SEA,
             has_sea: true,
             voxel_coverage: coverage,
-            color: &|_, _| [0.0, 1.0, 0.0, 1.0],
-            sea_color: [0.0, 0.0, 1.0, 1.0],
         }
     }
 
-    fn world(mesh: &PatchMesh, v: usize) -> Vec3 {
-        Vec3::from(mesh.positions[v]) + mesh.origin
+    /// Samples whose columns all reach `radius` (like flat terrain at that radius).
+    fn flat(key: NodeKey, radius: f32) -> Vec<SurfaceNode> {
+        let cell = key.cell_size(BLOCKS);
+        let [u0, v0] = key.corner(BLOCKS);
+        (0..PATCH_NODES * PATCH_NODES)
+            .map(|idx| {
+                let uv = [
+                    u0 + ((idx % PATCH_NODES) as f32 - 1.0) * cell,
+                    v0 + ((idx / PATCH_NODES) as f32 - 1.0) * cell,
+                ];
+                SurfaceNode {
+                    surface_radius: height_at_radius(uv, radius),
+                    temperature: 50.0,
+                    humidity: 50.0,
+                    elevation: 50.0,
+                }
+            })
+            .collect()
+    }
+
+    /// A patch near the middle of a face, at the finest level.
+    fn middle_patch(face: u8) -> NodeKey {
+        let level = 4;
+        NodeKey {
+            face,
+            level,
+            x: 1 << (level - 1),
+            y: 1 << (level - 1),
+        }
     }
 
     #[test]
-    fn grid_vertices_sit_on_the_terrain_surface() {
+    fn quantizing_matches_voxel_sampling() {
+        // A cell [m * s, (m + 1) * s) is solid if its sample at m * s is inside the terrain.
+        // Positive face, terrain top at 100.5 with 16-block cells: cells starting at 0..=96 are
+        // solid, so the top is at 112.
+        assert_eq!(quantize(100.5, 16.0, true), 112.0);
+        // Negative face: world cells [-112, -96) sample at -112, which is 112 > 100.5 out: air.
+        // [-96, -80) samples at -96: solid, so the outer edge is 96.
+        assert_eq!(quantize(100.5, 16.0, false), 96.0);
+    }
+
+    #[test]
+    fn flat_land_draws_one_top_face_per_column_and_few_sides() {
         for face in 0..6 {
-            let key = NodeKey {
-                face,
-                level: 2,
-                x: 3,
-                y: 1,
-            };
-            let mesh = build_patch_mesh(key, &flat_samples(50.0), &context(&[]));
-            let grid = (PATCH_QUADS + 1) * (PATCH_QUADS + 1);
-            for v in 0..grid {
-                let r = Planet::surface_distance(world(&mesh, v));
-                assert!((r - (SEA + 50.0)).abs() < 0.05, "face {face}: vertex {v} at {r}");
+            let key = middle_patch(face);
+            let result = build_patch_faces(key, &flat(key, SEA + 40.0), &context(&[]));
+            let up = face_point(face, [0.0, 0.0], 1.0);
+            let tops = result.faces.iter().filter(|f| f.direction == up).count();
+            assert_eq!(tops, PATCH_CELLS * PATCH_CELLS, "face {face}");
+            // Near a face's middle the planet barely curves, so only a few steps show sides (plus
+            // the one-cell skirt around the patch edge).
+            let sides = result.faces.len() - tops;
+            assert!(
+                sides <= 4 * PATCH_CELLS + PATCH_CELLS * PATCH_CELLS / 4,
+                "face {face}: {sides} sides"
+            );
+        }
+    }
+
+    #[test]
+    fn top_faces_sit_on_the_terrain() {
+        for face in 0..6 {
+            let key = middle_patch(face);
+            let result = build_patch_faces(key, &flat(key, SEA + 40.0), &context(&[]));
+            let up = face_point(face, [0.0, 0.0], 1.0);
+            for f in result.faces.iter().filter(|f| f.direction == up) {
+                // The top cube's sample corner is inside the terrain and the next cube's is not, so
+                // the outer face is within one cell of the terrain.
+                let outer = f.center + up * (result.cell / 2.0);
+                let r = Planet::surface_distance(outer);
+                assert!(
+                    (SEA + 40.0 - result.cell - 0.5..SEA + 40.0 + result.cell + 0.5).contains(&r),
+                    "face {face}: {r}"
+                );
+                assert!(matches!(f.block, FaceBlock::Land { depth: 0, .. }));
             }
         }
     }
 
     #[test]
-    fn triangles_face_away_from_the_planet_on_every_face() {
-        for face in 0..6 {
-            let key = NodeKey {
-                face,
-                level: 1,
-                x: 0,
-                y: 1,
-            };
-            let mesh = build_patch_mesh(key, &flat_samples(10.0), &context(&[]));
-            let grid_triangles = PATCH_QUADS * PATCH_QUADS * 2;
-            for t in mesh.indices.chunks(3).take(grid_triangles) {
-                let [a, b, c] = [0, 1, 2].map(|k| world(&mesh, t[k] as usize));
-                let normal = (b - a).cross(c - a);
-                assert!(normal.dot(a) > 0.0, "face {face}: triangle {t:?} faces inward");
-            }
-        }
+    fn underwater_columns_show_sea() {
+        let key = middle_patch(2);
+        let result = build_patch_faces(key, &flat(key, SEA - 50.0), &context(&[]));
+        let up = face_point(2, [0.0, 0.0], 1.0);
+        assert!(result.faces.iter().filter(|f| f.direction == up).all(|f| f.block == FaceBlock::Sea));
     }
 
     #[test]
-    fn normals_point_outward_and_flat_ground_is_not_steep() {
-        let key = NodeKey {
-            face: 4,
-            level: 3,
-            x: 4,
-            y: 4,
-        };
-        let mesh = build_patch_mesh(key, &flat_samples(20.0), &context(&[]));
-        for (v, n) in mesh.normals.iter().enumerate().take((PATCH_QUADS + 1) * (PATCH_QUADS + 1)) {
-            let n = Vec3::from(*n);
-            let p = world(&mesh, v);
-            assert!(n.dot(base_normal(p)) > 0.999, "vertex {v}: normal {n:?}");
-        }
+    fn a_raised_column_shows_sides_down_to_its_neighbors() {
+        let key = middle_patch(4);
+        let mut samples = flat(key, SEA + 40.0);
+        let cell = key.cell_size(BLOCKS);
+        let idx = 10 * PATCH_NODES + 10;
+        samples[idx].surface_radius += 3.0 * cell;
+        let result = build_patch_faces(key, &samples, &context(&[]));
+        let raised: Vec<_> = result
+            .faces
+            .iter()
+            .filter(|f| matches!(f.block, FaceBlock::Land { sample, .. } if sample == idx))
+            .collect();
+        let up = face_point(4, [0.0, 0.0], 1.0);
+        assert_eq!(raised.iter().filter(|f| f.direction == up).count(), 1);
+        // Three exposed cubes on each of four sides.
+        assert_eq!(raised.iter().filter(|f| f.direction != up).count(), 12);
+        // Side cubes below the top are deeper blocks.
+        assert!(
+            raised
+                .iter()
+                .any(|f| matches!(f.block, FaceBlock::Land { depth, .. } if depth == 2 * cell as u32))
+        );
     }
 
     #[test]
-    fn underwater_samples_are_flattened_to_sea_level_and_colored_as_sea() {
-        let key = NodeKey {
-            face: 0,
-            level: 2,
-            x: 1,
-            y: 2,
-        };
-        let mesh = build_patch_mesh(key, &flat_samples(-120.0), &context(&[]));
-        let r = Planet::surface_distance(world(&mesh, 0));
-        assert!((r - SEA).abs() < 0.05);
-        assert_eq!(mesh.colors[0], [0.0, 0.0, 1.0, 1.0]);
+    fn columns_inside_voxel_coverage_are_left_to_the_voxels() {
+        let key = middle_patch(0);
+        let everywhere = [(Vec3::splat(-1e6), Vec3::splat(1e6))];
+        let result = build_patch_faces(key, &flat(key, SEA + 10.0), &context(&everywhere));
+        assert!(result.faces.is_empty());
     }
 
     #[test]
-    fn quads_inside_voxel_coverage_are_dropped_and_overlapping_ones_lowered() {
+    fn columns_past_the_cube_edge_belong_to_the_neighboring_face() {
+        // The patch in the corner of the +Y face extends past where the planet's surface turns
+        // onto other faces; those columns must not be drawn from this face.
         let key = NodeKey {
             face: 2,
-            level: 0,
-            x: 0,
-            y: 0,
+            level: 2,
+            x: 3,
+            y: 3,
         };
-        let full = build_patch_mesh(key, &flat_samples(0.0), &context(&[]));
-        let everywhere = [(Vec3::splat(-1e6), Vec3::splat(1e6))];
-        let hidden = build_patch_mesh(key, &flat_samples(0.0), &context(&everywhere));
-        assert_eq!(
-            full.indices.len() / 3 - hidden.indices.len() / 3,
-            PATCH_QUADS * PATCH_QUADS * 2 + 4 * PATCH_QUADS * 4
-        );
-        assert!(hidden.indices.is_empty());
-        let r = Planet::surface_distance(world(&hidden, 0));
-        assert!((r - (SEA - VOXEL_OVERLAP_SINK)).abs() < 0.05);
+        let result = build_patch_faces(key, &flat(key, SEA), &context(&[]));
+        let up = face_point(2, [0.0, 0.0], 1.0);
+        let tops = result.faces.iter().filter(|f| f.direction == up).count();
+        assert!(tops > 0 && tops < PATCH_CELLS * PATCH_CELLS, "{tops} tops");
+        for f in result.faces.iter().filter(|f| f.direction == up) {
+            // Every drawn column is where +Y is the largest component.
+            assert!(f.center.y >= f.center.x.abs() - result.cell && f.center.y >= f.center.z.abs() - result.cell);
+        }
+    }
+
+    #[test]
+    fn every_face_direction_is_axis_aligned() {
+        for face in 0..6 {
+            let key = NodeKey {
+                face,
+                level: 3,
+                x: 6,
+                y: 1,
+            };
+            let result = build_patch_faces(key, &flat(key, SEA + 5.0), &context(&[]));
+            for f in &result.faces {
+                assert_eq!(f.direction.abs().max_element(), 1.0);
+                assert_eq!(f.direction.length(), 1.0);
+            }
+        }
     }
 }

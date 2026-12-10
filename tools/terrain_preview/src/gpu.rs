@@ -99,7 +99,7 @@ const GRAD_TABLE: [[f32; 4]; 24] = [
 ];
 
 /// Must match `PATCH_NODES` / `MAX_PATCHES` in `surface_patches.wesl`.
-pub const PATCH_NODES: usize = 35;
+pub const PATCH_NODES: usize = 34;
 pub const MAX_PATCHES: usize = 64;
 
 #[repr(C)]
@@ -107,6 +107,7 @@ pub const MAX_PATCHES: usize = 64;
 /// Mirrors `PatchParams` in `surface_patches.wesl`.
 pub struct PatchParams {
     pub generation: GenerationParams,
+    /// xy: planet-local block coordinates of column (0, 0) along the face's other axes; z: column spacing in blocks.
     pub region: [f32; 4],
     pub face: [u32; 4],
 }
