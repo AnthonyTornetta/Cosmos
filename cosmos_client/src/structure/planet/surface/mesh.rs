@@ -101,12 +101,22 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
             let (i, j) = (idx % PATCH_NODES, idx / PATCH_NODES);
             let uv = uv_of(i, j);
             let height = samples[idx].surface_radius;
-            let on_face = height > 0.0 && height >= uv[0].abs().max(uv[1].abs());
-            let land_top = quantize(height, cell, positive);
+            let water_height = samples[idx].water_radius;
+            let wet = context.has_sea && water_height > height;
+            // Where the surface turns onto the next face: along the cube edge's diagonal.
+            let edge = uv[0].abs().max(uv[1].abs());
+            // The column is this face's if its top (water or land) is. Near cube edges the sea floor
+            // can turn onto the next face before the sea's surface does.
+            let on_face = if wet { water_height >= edge } else { height > 0.0 && height >= edge };
+            // Ground that never reaches this face is somewhere past the edge's diagonal.
+            let land_top = if height > 0.0 {
+                quantize(height, cell, positive)
+            } else {
+                quantize(edge, cell, positive) - cell
+            };
 
             let mut top = land_top;
-            let water_height = samples[idx].water_radius;
-            if context.has_sea && water_height > height {
+            if wet {
                 top = top.max(quantize(water_height, cell, positive));
             }
             let center_uv = [uv[0] + cell / 2.0, uv[1] + cell / 2.0];
@@ -361,6 +371,29 @@ mod tests {
             // Every drawn column is where +Y is the largest component.
             assert!(f.center.y >= f.center.x.abs() - result.cell && f.center.y >= f.center.z.abs() - result.cell);
         }
+    }
+
+    #[test]
+    fn the_sea_reaches_the_cube_edge_over_deep_ocean() {
+        // Near a cube edge, the deep sea floor turns onto the next face before the sea's surface
+        // does. The sea must still be drawn up to where its own surface turns, or there's a gap.
+        let key = NodeKey {
+            face: 2,
+            level: 2,
+            x: 3,
+            y: 3,
+        };
+        let up = face_point(2, [0.0, 0.0], 1.0);
+        let tops = |floor: f32| {
+            build_patch_faces(key, &flat(key, floor), &context(&[]))
+                .faces
+                .iter()
+                .filter(|f| f.direction == up)
+                .count()
+        };
+        let at_sea_level = tops(SEA);
+        assert!(at_sea_level > 0);
+        assert_eq!(tops(SEA - 250.0), at_sea_level);
     }
 
     #[test]

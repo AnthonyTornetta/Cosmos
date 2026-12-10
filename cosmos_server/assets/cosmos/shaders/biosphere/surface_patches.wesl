@@ -142,14 +142,22 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
         }
     }
 
+    let last_surface = surface;
     surface = solid_surface;
     let height = solid;
 
     // For patches, `surface_radius` and `water_radius` hold heights along the face axis instead:
     // the column's top, and the top of the water above it (0 if none).
     surface.surface_radius = height;
-    if solid_surface.water_radius > 0.0 {
-        surface.water_radius = height_at_radius(uv.x, uv.y, solid_surface.water_radius);
+    // Water is reported even if the column never reaches the ground on this face: near cube edges,
+    // the sea floor turns onto the next face before the sea's surface does.
+    var water_radius = solid_surface.water_radius;
+    if !found {
+        water_radius = last_surface.water_radius;
+    }
+    surface.water_radius = 0.0;
+    if water_radius > 0.0 {
+        surface.water_radius = height_at_radius(uv.x, uv.y, water_radius);
     }
 
     // Columns are too wide to draw trees in, so a share of them (as much as trees cover the ground
