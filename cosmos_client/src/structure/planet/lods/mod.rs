@@ -5,6 +5,7 @@ use std::{
 
 use bevy::{
     prelude::*,
+    render::renderer::RenderQueue,
     tasks::{AsyncComputeTaskPool, Task},
 };
 use bevy_app_compute::prelude::{AppComputeWorker, BevyEasyComputeSet};
@@ -25,6 +26,7 @@ use cosmos_core::{
             biosphere::Biosphere,
             generation::{
                 biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{BiosphereShaderWorker, GenerationParams, N_CHUNKS, PlanetTerrainSeed, TerrainData, U32Vec4},
             },
         },
@@ -377,6 +379,8 @@ fn add_new_needs_generated_chunk(
             scale: Vec4::splat(scale as f32),
             sea_level: Vec4::splat(sea_level * structure.block_dimensions().x as f32 / 2.0),
             terrain_seed: terrain_seed.as_gpu_value(),
+            // Filled in when the chunk is sent to the GPU.
+            map: U32Vec4::default(),
         },
         scale: scale as f32,
         structure_dimensions: structure.block_dimensions().x,
@@ -405,32 +409,66 @@ fn flag_for_generation(
 #[derive(Resource)]
 struct ChunkGenerationTimer(Instant);
 
+#[derive(Resource, Default)]
+/// Which planets' maps are in the LOD worker's map buffers.
+struct LodMapSlots(PlanetMapSlots);
+
 fn send_chunks_to_gpu(
     mut currently_generating_chunks: ResMut<GeneratingLodChunks>,
     mut needs_generated_chunks: ResMut<NeedGeneratedLodChunks>,
     mut worker: ResMut<AppComputeWorker<BiosphereShaderWorker>>,
     mut commands: Commands,
     generating_blocks: Res<GeneratingLodBlocks>,
+    mut map_slots: ResMut<LodMapSlots>,
+    q_maps: Query<&PlanetMap>,
+    render_queue: Res<RenderQueue>,
 ) {
     if !currently_generating_chunks.0.is_empty() || generating_blocks.0.is_some() {
         return;
     }
 
     if !needs_generated_chunks.0.is_empty() {
+        let (Some(texels), Some(rivers)) = (
+            worker.get_buffer(planet_map::gpu::TEXELS_BUFFER).cloned(),
+            worker.get_buffer(planet_map::gpu::RIVERS_BUFFER).cloned(),
+        ) else {
+            error!("Terrain worker is missing its planet map buffers!");
+            return;
+        };
+
         let mut chunk_count: u32 = 0;
 
         let mut todo: [GenerationParams; N_CHUNKS as usize] = [GenerationParams::default(); N_CHUNKS as usize];
 
-        for i in 0..N_CHUNKS {
-            let Some(doing) = needs_generated_chunks.0.pop() else {
+        // Chunks whose planet map isn't ready yet, or doesn't fit on the GPU this time.
+        let mut waiting = Vec::new();
+        map_slots.0.begin_batch();
+
+        while chunk_count < N_CHUNKS {
+            let Some(mut doing) = needs_generated_chunks.0.pop() else {
                 break;
             };
 
+            let Ok(map) = q_maps.get(doing.structure_entity) else {
+                waiting.push(doing);
+                continue;
+            };
+            let Some(map_reference) = map_slots.0.reference(doing.structure_entity, map, &render_queue, &texels, &rivers) else {
+                waiting.push(doing);
+                continue;
+            };
+            doing.generation_params.map = map_reference;
+
+            todo[chunk_count as usize] = doing.generation_params;
             chunk_count += 1;
 
-            todo[i as usize] = doing.generation_params;
-
             currently_generating_chunks.0.push(doing);
+        }
+
+        needs_generated_chunks.0.extend(waiting.into_iter().rev());
+
+        if chunk_count == 0 {
+            return;
         }
 
         worker.write("params", &todo);
@@ -664,12 +702,18 @@ fn generate_chunk_from_gpu_data(
                     let block = block_layers.block_for_depth(value.depth as u64);
 
                     chunk.set_block_at(coords, block, face.into());
-                } else if let Some(sea_level_block) = sea_level_block {
+                } else if let Some(sea_level_block) = sea_level_block
+                    && value.is_water()
+                {
                     let sea_level_coordinate = biosphere.sea_level(structure_dimensions) as CoordinateType;
 
                     let abs_coord = Planet::surface_distance(block_relative_coord) as CoordinateType;
 
-                    if abs_coord <= sea_level_coordinate {
+                    // Lakes and rivers above sea level are plain blocks. The sea's surface is
+                    // trimmed to sit at sea level.
+                    if abs_coord > sea_level_coordinate {
+                        chunk.set_block_at(coords, sea_level_block, face.into());
+                    } else {
                         let all_faces = Planet::planet_face_relative_multiple(block_relative_coord);
 
                         let scale_scalar = needs_generated_chunk.scale as CoordinateType;
@@ -886,6 +930,7 @@ pub(super) fn register(app: &mut App) {
     .init_resource::<GeneratingLodBlocks>()
     .init_resource::<NeedGeneratedLodChunks>()
     .init_resource::<GeneratingLodChunks>()
+    .init_resource::<LodMapSlots>()
     .add_systems(OnExit(GameState::Playing), reset_lod_generation);
 }
 
@@ -980,6 +1025,10 @@ mod tests {
         let mut biospheres = Registry::new("cosmos:biosphere");
         biospheres.register(Biosphere::new("test:planet", 0.5, Some("test:water".into())));
         let mut values = vec![TerrainData { depth: -1, data: 0 }; CHUNK_DIMENSIONS_USIZE.pow(3)];
+        values[0] = TerrainData {
+            depth: -1,
+            data: TerrainData::WATER_FLAG,
+        };
         values[1] = TerrainData { depth: 0, data: 0 };
         values[2] = TerrainData { depth: 5, data: 0 };
 

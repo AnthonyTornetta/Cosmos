@@ -14,6 +14,7 @@ pollster = "=1.0.1"
 bytemuck = { version = "1", features = ["derive"] }
 wesl = "=0.6.0"
 png = "=0.18.0"
+cosmos_planet_map = { path = "../../cosmos_planet_map" }
 
 [profile.dev]
 opt-level = 2

@@ -13,6 +13,10 @@ import package::cosmos::shaders::biosphere::surface_lattice::{
     lattice_node_surface_point,
 };
 
+import package::cosmos::shaders::biosphere::planet_map::{
+    touch_planet_map,
+};
+
 import package::cosmos::shaders::biosphere::default_generation::{
     default_generate_voxel,
 };
@@ -35,8 +39,8 @@ fn generate_surface_lattice(@builtin(global_invocation_id) invocation_id: vec3<u
     let idx = invocation_id.x;
 
     if chunk_count == 0xffffffffu {
-        // Never runs - see `touch_noise_tables`. Keeps `values` in this pass's bindings.
-        values[0] = TerrainData(0, 0u);
+        // Never runs - see `touch_noise_tables`. Keeps `values` and the map in this pass's bindings.
+        values[0] = TerrainData(0, touch_planet_map());
     }
 
     let node = vec2(idx % LATTICE_SIZE, (idx / LATTICE_SIZE) % LATTICE_SIZE);
@@ -66,7 +70,7 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
 
     if chunk_count == 0xffffffffu {
         // Never runs - see `touch_noise_tables`.
-        values[0] = TerrainData(0, touch_noise_tables());
+        values[0] = TerrainData(0, touch_noise_tables() + touch_planet_map());
     }
 
     let coords = expand(idx, CHUNK_DIMENSIONS, CHUNK_DIMENSIONS, CHUNK_DIMENSIONS);

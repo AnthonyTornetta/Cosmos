@@ -445,7 +445,17 @@ fn trace(
 /// Pixel (x, y) is face coordinate `corner + (x, y + 0.5) / res * span`. Slopes are measured on
 /// the real 3D surface relative to `up`.
 #[allow(clippy::too_many_arguments)]
-pub fn patch(heights: &[f32], res: u32, face: u32, corner: [f32; 2], span: f32, sea_level: f32, contour: f32, up: Up) -> Image {
+pub fn patch(
+    heights: &[f32],
+    water: &[f32],
+    res: u32,
+    face: u32,
+    corner: [f32; 2],
+    span: f32,
+    sea_level: f32,
+    contour: f32,
+    up: Up,
+) -> Image {
     let r = res as usize;
     let mut image = Image::new(r, r);
     let at = |x: usize, y: usize| heights[y.min(r - 1) * r + x.min(r - 1)];
@@ -470,6 +480,11 @@ pub fn patch(heights: &[f32], res: u32, face: u32, corner: [f32; 2], span: f32, 
                 p,
             );
             let mut color = shaded_color(h, normal, up.at(p));
+            let w = water[y * r + x];
+            if h >= 0.0 && w > h {
+                // Lakes and rivers above sea level.
+                color = [55.0, 115.0, 205.0];
+            }
             if contour > 0.0 && h >= 0.0 {
                 let band = (h / contour).floor();
                 if (at(x + 1, y) / contour).floor() != band || (at(x, y + 1) / contour).floor() != band {
@@ -493,10 +508,10 @@ pub enum SliceCell {
 
 impl SliceCell {
     /// Approximates the grass biosphere's block layers: 1 top block, then dirt, then stone.
-    pub fn from_depth(depth: i32, below_sea_level: bool) -> Self {
+    pub fn from_depth(depth: i32, water: bool) -> Self {
         match depth {
             d if d < 0 => {
-                if below_sea_level {
+                if water {
                     Self::Water
                 } else {
                     Self::Air

@@ -6,8 +6,9 @@
 use bevy::prelude::*;
 use bevy_app_compute::prelude::*;
 use bytemuck::{Pod, Zeroable};
-use cosmos_core::structure::planet::generation::terrain_generation::{
-    GRAD_TABLE, GenerationParams, GpuPermutationTable, U32Vec4, WORKGROUP_SIZE,
+use cosmos_core::structure::planet::generation::{
+    planet_map::gpu,
+    terrain_generation::{GRAD_TABLE, GenerationParams, GpuPermutationTable, U32Vec4, WORKGROUP_SIZE},
 };
 
 /// Columns along each side of a patch.
@@ -52,6 +53,9 @@ pub struct SurfaceNode {
     pub humidity: f32,
     /// Biome elevation parameter, 0 to 100 (50 is sea level).
     pub elevation: f32,
+    /// The top of any water above the column (the sea, a lake or a river): a height along the
+    /// face's axis like `surface_radius`, or 0 if there's none.
+    pub water_radius: f32,
 }
 
 #[derive(TypePath, Default)]
@@ -81,10 +85,24 @@ impl ComputeWorker for SurfacePatchWorker {
             .add_empty_uniform("patch_count", size_of::<u32>() as u64)
             .add_empty_staging("patch_nodes", size_of::<[SurfaceNode; TOTAL_NODES]>() as u64)
             .add_uniform("grad_table", &GRAD_TABLE)
+            // Only voxel generation uses binding 5; this placeholder keeps the map's binding
+            // numbers the same in both.
+            .add_empty_storage("columns", size_of::<SurfaceNode>() as u64)
+            .add_empty_storage(gpu::TEXELS_BUFFER, gpu::texel_buffer_size())
+            .add_empty_storage(gpu::RIVERS_BUFFER, gpu::river_buffer_size())
             // Binding numbers are the index into this list.
             .add_pass::<SurfacePatchShader>(
                 [workgroups, 1, 1],
-                &["permutation_table", "patches", "patch_count", "patch_nodes", "grad_table"],
+                &[
+                    "permutation_table",
+                    "patches",
+                    "patch_count",
+                    "patch_nodes",
+                    "grad_table",
+                    "columns",
+                    gpu::TEXELS_BUFFER,
+                    gpu::RIVERS_BUFFER,
+                ],
             )
             .asynchronous(None)
             .build()

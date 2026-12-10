@@ -5,7 +5,42 @@ use std::time::Instant;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::shaders::CompiledShaders;
+use crate::{
+    planet_map::PlanetMapData,
+    shaders::CompiledShaders,
+};
+
+/// Packs the map like `planet_map/gpu.rs` does (`GpuMapTexel`, `GpuRiverSegment`), for slot 0.
+fn pack_map(map: &PlanetMapData) -> (Vec<[u32; 5]>, Vec<[f32; 4]>) {
+    let texels = map
+        .texels
+        .iter()
+        .map(|t| {
+            [
+                t.height.to_bits(),
+                t.water.to_bits(),
+                t.temperature as u32 | (t.humidity as u32) << 8 | (t.mountain as u32) << 16 | (t.flags as u32) << 24,
+                t.rivers[0],
+                t.rivers[1],
+            ]
+        })
+        .collect();
+    let mut rivers: Vec<[f32; 4]> = map
+        .rivers
+        .iter()
+        .flat_map(|r| {
+            [
+                [r.start[0], r.start[1], r.start[2], r.start_level],
+                [r.end[0], r.end[1], r.end[2], r.end_level],
+                [r.width, r.depth, f32::from_bits(r.downstream), f32::from_bits(r.upstream)],
+            ]
+        })
+        .collect();
+    if rivers.is_empty() {
+        rivers.push([0.0; 4]);
+    }
+    (texels, rivers)
+}
 
 /// Must match `N_CHUNKS` in `cosmos_core/src/structure/planet/generation/terrain_generation.rs`.
 const N_CHUNKS: usize = 32;
@@ -24,6 +59,8 @@ pub struct GenerationParams {
     pub sea_level: [f32; 4],
     pub scale: [f32; 4],
     pub biosphere_id: [u32; 4],
+    /// x: first map texel, y: texels per face side, z: first river segment.
+    pub map: [u32; 4],
 }
 
 #[repr(C)]
@@ -41,6 +78,7 @@ pub struct SurfaceNode {
     pub temperature: f32,
     pub humidity: f32,
     pub elevation: f32,
+    pub water_radius: f32,
 }
 
 #[repr(C)]
@@ -133,10 +171,13 @@ pub struct Gpu {
     patch_params: wgpu::Buffer,
     patch_count: wgpu::Buffer,
     patch_nodes: wgpu::Buffer,
+
+    map_texels: wgpu::Buffer,
+    map_rivers: wgpu::Buffer,
 }
 
 impl Gpu {
-    pub fn new(shaders: &CompiledShaders, seed: u64) -> Self {
+    pub fn new(shaders: &CompiledShaders, seed: u64, map: &PlanetMapData) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -169,6 +210,16 @@ impl Gpu {
         let game_chunk_count = uniform(&[0u8; 16]);
         let game_values = storage(DIMS * size_of::<TerrainData>(), wgpu::BufferUsages::COPY_SRC);
         let columns = storage(SURFACE_LATTICE_DIMS * size_of::<SurfaceNode>(), wgpu::BufferUsages::empty());
+        let (texels, rivers) = pack_map(map);
+        let map_storage = |contents: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let map_texels = map_storage(bytemuck::cast_slice(&texels));
+        let map_rivers = map_storage(bytemuck::cast_slice(&rivers));
 
         let game_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("game"),
@@ -183,6 +234,8 @@ impl Gpu {
             &game_values,
             &grad_table,
             &columns,
+            &map_texels,
+            &map_rivers,
         ];
         let entries: Vec<_> = bindings
             .iter()
@@ -234,8 +287,10 @@ impl Gpu {
             entries: &[
                 entry(0, wgpu::BufferBindingType::Uniform),
                 entry(4, wgpu::BufferBindingType::Uniform),
-                entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
-                entry(7, wgpu::BufferBindingType::Uniform),
+                entry(6, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(7, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(8, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(9, wgpu::BufferBindingType::Uniform),
             ],
         });
         let preview_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -270,7 +325,17 @@ impl Gpu {
             PATCH_NODES * PATCH_NODES * MAX_PATCHES * size_of::<SurfaceNode>(),
             wgpu::BufferUsages::COPY_SRC,
         );
-        let patch_bindings = [&permutation_table, &patch_params, &patch_count, &patch_nodes, &grad_table];
+        let patch_columns = storage(size_of::<SurfaceNode>(), wgpu::BufferUsages::empty());
+        let patch_bindings = [
+            &permutation_table,
+            &patch_params,
+            &patch_count,
+            &patch_nodes,
+            &grad_table,
+            &patch_columns,
+            &map_texels,
+            &map_rivers,
+        ];
         let patch_entries: Vec<_> = patch_bindings
             .iter()
             .enumerate()
@@ -302,6 +367,8 @@ impl Gpu {
             game_values,
             preview_pipeline,
             preview_layout,
+            map_texels,
+            map_rivers,
         }
     }
 
@@ -358,10 +425,18 @@ impl Gpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: output.as_entire_binding(),
+                    resource: self.map_texels.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
+                    resource: self.map_rivers.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: output.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
                     resource: preview_params.as_entire_binding(),
                 },
             ],

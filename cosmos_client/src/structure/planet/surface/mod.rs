@@ -14,6 +14,7 @@ use bevy::{
     light::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
     prelude::*,
+    render::renderer::RenderQueue,
 };
 use bevy_app_compute::prelude::{AppComputeWorker, AppComputeWorkerPlugin, BevyEasyComputeSet};
 use cosmos_core::{
@@ -30,6 +31,7 @@ use cosmos_core::{
             biosphere::{Biosphere, BiosphereMarker},
             generation::{
                 biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{GenerationParams, PlanetTerrainSeed, U32Vec4},
             },
         },
@@ -225,15 +227,33 @@ fn select_patches(
     }
 }
 
+#[derive(Resource, Default)]
+/// Which planets' maps are in the patch worker's map buffers.
+struct PatchMapSlots(PlanetMapSlots);
+
 fn send_patches_to_gpu(
     mut queue: ResMut<PatchQueue>,
     mut worker: ResMut<AppComputeWorker<SurfacePatchWorker>>,
-    q_planets: Query<(&Structure, &BiosphereMarker, &PlanetTerrainSeed, &PlanetSurface)>,
+    q_planets: Query<(&Structure, &BiosphereMarker, &PlanetTerrainSeed, &PlanetSurface, Option<&PlanetMap>)>,
     biospheres: Res<Registry<Biosphere>>,
+    mut map_slots: ResMut<PatchMapSlots>,
+    render_queue: Res<RenderQueue>,
 ) {
     if !queue.in_flight.is_empty() || queue.queued.is_empty() {
         return;
     }
+
+    let (Some(texels), Some(rivers)) = (
+        worker.get_buffer(planet_map::gpu::TEXELS_BUFFER).cloned(),
+        worker.get_buffer(planet_map::gpu::RIVERS_BUFFER).cloned(),
+    ) else {
+        error!("Surface patch worker is missing its planet map buffers!");
+        return;
+    };
+
+    map_slots.0.begin_batch();
+    // Patches whose planet map isn't ready yet, or doesn't fit on the GPU this time.
+    let mut waiting = Vec::new();
 
     let mut params = [PatchParams::default(); MAX_PATCHES];
     let mut batch = Vec::with_capacity(MAX_PATCHES);
@@ -241,10 +261,14 @@ fn send_patches_to_gpu(
         let Some((planet, key)) = queue.queued.pop_front() else {
             break;
         };
-        let Ok((structure, biosphere_marker, seed, _)) = q_planets.get(planet) else {
+        let Ok((structure, biosphere_marker, seed, _, map)) = q_planets.get(planet) else {
             continue;
         };
         let Some(biosphere) = biospheres.from_id(biosphere_marker.biosphere_name()) else {
+            continue;
+        };
+        let Some(map_reference) = map.and_then(|map| map_slots.0.reference(planet, map, &render_queue, &texels, &rivers)) else {
+            waiting.push((planet, key));
             continue;
         };
 
@@ -257,12 +281,17 @@ fn send_patches_to_gpu(
                 sea_level: Vec4::splat(sea_level(structure, biosphere)),
                 scale: Vec4::ONE,
                 biosphere_id: U32Vec4::splat(biosphere.id() as u32),
+                map: map_reference,
             },
             // Column (0, 0) is the border column one step outside the patch's corner.
             region: Vec4::new(u - spacing, v - spacing, spacing, 0.0),
             face: U32Vec4::splat(key.face as u32),
         };
         batch.push((planet, key));
+    }
+
+    for item in waiting.into_iter().rev() {
+        queue.queued.push_front(item);
     }
 
     if batch.is_empty() {
@@ -429,7 +458,6 @@ fn update_patch_meshes(
 
         let context = PatchContext {
             planet_blocks,
-            sea_level: sea,
             has_sea: sea_block.is_some(),
             voxel_coverage: &surface.voxel_coverage,
         };
@@ -439,7 +467,7 @@ fn update_patch_meshes(
             .map(|(key, samples)| {
                 let faces = build_patch_faces(*key, samples, &context);
                 let block_for = |block: FaceBlock| match block {
-                    FaceBlock::Sea => sea_block,
+                    FaceBlock::Water => sea_block,
                     FaceBlock::Land { sample, depth } => {
                         let s = &samples[sample];
                         let biome = this_biomes.ideal_biome_for(
@@ -515,6 +543,7 @@ fn reset_patch_queue(mut commands: Commands) {
 pub(super) fn register(app: &mut App) {
     app.add_plugins(AppComputeWorkerPlugin::<SurfacePatchWorker>::default())
         .init_resource::<PatchQueue>()
+        .init_resource::<PatchMapSlots>()
         .add_systems(OnExit(GameState::LoadingWorld), worker::add_surface_patch_worker)
         .add_systems(
             OnEnter(GameState::Playing),

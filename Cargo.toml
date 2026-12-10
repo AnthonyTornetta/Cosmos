@@ -1,6 +1,6 @@
 [workspace]
 
-members = ["cosmos_client", "cosmos_core", "cosmos_server"]
+members = ["cosmos_client", "cosmos_core", "cosmos_planet_map", "cosmos_server"]
 
 # Fixed wgpu issue
 resolver = "2"
@@ -68,6 +68,10 @@ mc_schem = "1.4.2"
 
 # For any non workspace package
 [profile.dev.package."*"]
+opt-level = 3
+
+# Planet maps take seconds to generate when optimized, and ten times longer when not.
+[profile.dev.package.cosmos_planet_map]
 opt-level = 3
 
 # Makes rapier faster

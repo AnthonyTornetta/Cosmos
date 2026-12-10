@@ -34,6 +34,8 @@ struct SurfaceNode {
     temperature: f32,
     humidity: f32,
     elevation: f32,
+    /// `lp_radius` of the surface of any water (sea, lake or river) in this direction.
+    water_radius: f32,
 }
 
 @group(0) @binding(5) var<storage, read_write> columns: array<SurfaceNode>;
@@ -194,6 +196,7 @@ fn mix_nodes(a: SurfaceNode, b: SurfaceNode, t: f32) -> SurfaceNode {
         mix(a.temperature, b.temperature, t),
         mix(a.humidity, b.humidity, t),
         mix(a.elevation, b.elevation, t),
+        mix(a.water_radius, b.water_radius, t),
     );
 }
 
@@ -205,7 +208,7 @@ fn sample_surface(param: GenerationParams, chunk: u32, p: vec3<f32>) -> SurfaceN
     let footprint = face_footprint(param, face);
     if !footprint.valid {
         // Unreachable for points inside the chunk. Treat as air rather than reading another chunk's data.
-        return SurfaceNode(0.0, 0.0, 0.0, 0.0);
+        return SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
     let f = face_coords(p, face) / footprint.spacing - vec2<f32>(footprint.origin);

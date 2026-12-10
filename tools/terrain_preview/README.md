@@ -8,6 +8,14 @@ Run from this directory: `cargo run -- <command> [--key=value ...]`
 
 ## Commands
 
+- `map`: the planet map alone, generated on the CPU by the game's `cosmos_planet_map` crate (no
+  GPU needed): terrain with rivers and lakes, temperature, humidity, mountain belts and the grass
+  biosphere's biomes, as equirectangular images with the poles at the top and bottom. Prints how
+  long generation took and where to find a big river for `patch` or `slice`.
+  - `--width=1600`: image width
+Every GPU command first generates the planet's map, like the game does, and binds it the way the
+game's workers do.
+
 - `planet`: an equirectangular map plus three views of the planet's real rounded-cube shape,
   facing a face, an edge and a corner. The views are ray traced against the actual surface
   (`lp_radius == sea level + height`, with water at sea level), so silhouettes, edges and lighting
@@ -31,7 +39,7 @@ Run from this directory: `cargo run -- <command> [--key=value ...]`
 Map and close-up slopes are measured between true 3D surface positions, so they stay correct
 near cube edges and corners.
 - `slice`: cross-section through real voxel chunks, made with the game's two-pass pipeline.
-  It shows air, water, the top block, dirt and stone, with faint lines at chunk borders. Each
+  It shows air, water (the sea, lakes and rivers), the top block, dirt and stone, with faint lines at chunk borders. Each
   column follows a line straight out from the planet's center, and rows are measured the way the
   terrain is, so flat ground comes out flat even near cube edges.
   - `--face=+y`, `--u=0`, `--v=0`: where the slice is centered
@@ -63,6 +71,9 @@ These values are copied from the game:
 
 - `N_CHUNKS` and the surface lattice size, from `terrain_generation.rs`
 - `GenerationParams`, from `terrain_generation.rs`
+- how planet maps are packed for the GPU, from `cosmos_core/.../planet_map/gpu.rs` (`pack_map` in
+  `gpu.rs` here; the tool always uses slot 0)
+- the grass biosphere's biome parameters (for `map`), from `grass_biosphere.rs`
 - the permutation table and gradient table, from `biosphere_generation.rs` and `terrain_generation.rs`
 - the biosphere switch, from `shader_assembler.rs`
 - `PATCH_NODES` and `MAX_PATCHES`, from `cosmos_client/src/structure/planet/surface/worker.rs`

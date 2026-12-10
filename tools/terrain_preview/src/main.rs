@@ -4,8 +4,12 @@
 //! preview always reflects the current shader code. See `README.md` for usage.
 
 mod gpu;
+mod map;
 mod render;
 mod shaders;
+
+/// The game's planet map generator.
+use cosmos_planet_map as planet_map;
 
 use std::{collections::HashMap, path::PathBuf, time::Instant};
 
@@ -54,6 +58,8 @@ struct Planet {
     chunks: i64,
     seed: u64,
     sea_level: f32,
+    /// Texels per face side of the planet's map (0 until it's generated).
+    map_n: u32,
 }
 
 impl Planet {
@@ -73,6 +79,7 @@ impl Planet {
             chunks,
             seed: args.get("seed", 1),
             sea_level,
+            map_n: 0,
         }
     }
 
@@ -83,6 +90,7 @@ impl Planet {
             sea_level: [self.sea_level; 4],
             scale: [scale; 4],
             biosphere_id: [self.biosphere_id; 4],
+            map: [0, self.map_n, 0, 0],
         }
     }
 
@@ -118,9 +126,27 @@ fn main() {
         return;
     }
 
+    if args.command == "map" {
+        // CPU only: no shaders or GPU needed.
+        let chunks: i64 = args.get("chunks", 256);
+        let percent: f32 = args.get("sea-level-percent", DEFAULT_SEA_LEVEL_PERCENT);
+        let sea_level = (percent * ((chunks * CHUNK) / 2) as f32).floor();
+        let seed = args.get("seed", 1u64);
+        println!("planet {chunks} chunks | sea level {sea_level} | seed {seed}");
+        map::map_command(seed, sea_level, args.get("width", 1600), &out_dir, &format!("{chunks}c_seed{seed}"));
+        return;
+    }
+
     let compiled = shaders::compile(&out_dir);
-    let gpu = Gpu::new(&compiled, args.get("seed", 1u64));
     let planet = Planet::from_args(&args, &compiled.biospheres);
+    let map_start = Instant::now();
+    let map = planet_map::generate(&planet_map::MapSettings {
+        seed: planet.seed,
+        sea_level: planet.sea_level,
+    });
+    println!("planet map generated in {:.2}s", map_start.elapsed().as_secs_f32());
+    let gpu = Gpu::new(&compiled, args.get("seed", 1u64), &map);
+    let planet = Planet { map_n: map.grid.n as u32, ..planet };
     println!(
         "{} | planet {} chunks ({} blocks) | sea level {} | seed {} | GPU {}",
         planet.biosphere,
@@ -214,9 +240,11 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     );
 
     let heights: Vec<f32> = nodes.iter().map(|n| n.surface_radius - planet.sea_level).collect();
+    let water: Vec<f32> = nodes.iter().map(|n| n.water_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
     let image = render::patch(
         &heights,
+        &water,
         res,
         face,
         [cu - span_c / 2.0, cv - span_c / 2.0],
@@ -306,10 +334,8 @@ fn slice_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         let id = chunk_ids[&chunk_key(*v)];
         let local: [usize; 3] = std::array::from_fn(|k| (((v[k] - chunks[id][k]) / scale).round() as usize).min(n - 1));
         let value = values[id * n * n * n + local[2] * n * n + local[1] * n + local[0]];
-        cells.push(render::SliceCell::from_depth(
-            value.depth,
-            render::lp_radius(*v) <= planet.sea_level,
-        ));
+        // `WATER_FLAG` in `generation_utils.wesl`: air under the sea, a lake or a river.
+        cells.push(render::SliceCell::from_depth(value.depth, value.data & 0x0100_0000 != 0));
         chunk_of.push(id);
     }
 

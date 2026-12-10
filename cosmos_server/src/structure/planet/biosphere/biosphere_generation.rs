@@ -1,7 +1,7 @@
 //! Responsible for the default generation of biospheres.
 
 use crate::{init::init_world::ServerSeed, structure::planet::biosphere::biome::GenerateChunkFeaturesMessage};
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::{platform::collections::HashSet, prelude::*, render::renderer::RenderQueue};
 use bevy_app_compute::prelude::*;
 use cosmos_core::{
     block::{Block, block_events::BlockMessagesSet},
@@ -17,6 +17,7 @@ use cosmos_core::{
             Planet,
             generation::{
                 biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{
                     BiosphereShaderWorker, ChunkData, ChunkDataSlice, GenerationParams, GpuPermutationTable, N_CHUNKS, PlanetTerrainSeed,
                     TerrainData, U32Vec4, add_terrain_compute_worker,
@@ -129,8 +130,6 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
             continue;
         };
 
-        let structure_dimensions = structure.block_dimensions().x;
-
         // let mut biome_ids = Box::new([0u16; CHUNK_DIMENSIONS_USIZE * CHUNK_DIMENSIONS_USIZE * CHUNK_DIMENSIONS_USIZE]);
         let mut included_biomes = HashSet::new();
 
@@ -183,19 +182,17 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                             block,
                             face.into(),
                         );
-                    } else if let Some(sea_level_block) = sea_level_block {
-                        let sea_level_coordinate = biosphere.sea_level(structure_dimensions) as CoordinateType;
-
+                    } else if let Some(sea_level_block) = sea_level_block
+                        && value.is_water()
+                    {
                         let block_relative_coord = needs_generated_chunk.chunk_pos + Vec3::new(x as f32, y as f32, z as f32);
                         let face = Planet::planet_face_relative(block_relative_coord);
 
-                        if Planet::surface_distance(block_relative_coord) as CoordinateType <= sea_level_coordinate {
-                            needs_generated_chunk.chunk.set_block_at(
-                                ChunkBlockCoordinate::new(x as CoordinateType, y as CoordinateType, z as CoordinateType).unwrap(),
-                                sea_level_block,
-                                face.into(),
-                            );
-                        }
+                        needs_generated_chunk.chunk.set_block_at(
+                            ChunkBlockCoordinate::new(x as CoordinateType, y as CoordinateType, z as CoordinateType).unwrap(),
+                            sea_level_block,
+                            face.into(),
+                        );
                     }
                 }
             }
@@ -229,31 +226,66 @@ fn send_chunk_init_event(
     }
 }
 
+#[derive(Resource, Default)]
+/// Which planets' maps are in the generation worker's map buffers.
+struct WorkerMapSlots(PlanetMapSlots);
+
 fn send_chunks_to_gpu(
     mut currently_generating_chunks: ResMut<GeneratingChunks>,
     mut needs_generated_chunks: ResMut<NeedGeneratedChunks>,
     mut worker: ResMut<AppComputeWorker<BiosphereShaderWorker>>,
     mut sent_to_gpu_time: ResMut<SentToGpuTime>,
+    mut map_slots: ResMut<WorkerMapSlots>,
+    q_maps: Query<&PlanetMap>,
+    render_queue: Res<RenderQueue>,
 ) {
     if !currently_generating_chunks.0.is_empty() {
         return;
     }
 
     if !needs_generated_chunks.0.is_empty() {
+        let (Some(texels), Some(rivers)) = (
+            worker.get_buffer(planet_map::gpu::TEXELS_BUFFER).cloned(),
+            worker.get_buffer(planet_map::gpu::RIVERS_BUFFER).cloned(),
+        ) else {
+            error!("Terrain worker is missing its planet map buffers!");
+            return;
+        };
+
         let mut chunk_count: u32 = 0;
 
         let mut todo: [GenerationParams; N_CHUNKS as usize] = [GenerationParams::default(); N_CHUNKS as usize];
 
-        for i in 0..N_CHUNKS {
-            let Some(doing) = needs_generated_chunks.0.pop() else {
+        // Chunks whose planet map isn't ready yet, or doesn't fit on the GPU this time.
+        let mut waiting = Vec::new();
+        map_slots.0.begin_batch();
+
+        while chunk_count < N_CHUNKS {
+            let Some(mut doing) = needs_generated_chunks.0.pop() else {
                 break;
             };
 
+            let Ok(map) = q_maps.get(doing.structure_entity) else {
+                waiting.push(doing);
+                continue;
+            };
+            let Some(map_reference) = map_slots.0.reference(doing.structure_entity, map, &render_queue, &texels, &rivers) else {
+                waiting.push(doing);
+                continue;
+            };
+            doing.generation_params.map = map_reference;
+
+            todo[chunk_count as usize] = doing.generation_params;
             chunk_count += 1;
 
-            todo[i as usize] = doing.generation_params;
-
             currently_generating_chunks.0.push(doing);
+        }
+
+        // Put them back in the same order, so they're the next to come off the end.
+        needs_generated_chunks.0.extend(waiting.into_iter().rev());
+
+        if chunk_count == 0 {
+            return;
         }
 
         // let vals: Vec<TerrainData> = vec![TerrainData::zeroed(); DIMS]; // Useless, but nice for debugging (and line below)
@@ -328,6 +360,8 @@ pub(crate) fn generate_planet<T: BiosphereMarkerComponent, E: TGenerateChunkMess
                     sea_level: Vec4::splat(registered_biosphere.sea_level(s_dimensions) as f32),
                     terrain_seed: terrain_seed.as_gpu_value(),
                     biosphere_id: U32Vec4::splat(registered_biosphere.id() as u32),
+                    // Filled in when the chunk is sent to the GPU.
+                    map: U32Vec4::default(),
                 },
                 biosphere_type: unlocalized_name,
             })
@@ -430,5 +464,6 @@ pub(super) fn register(app: &mut App) {
     .init_resource::<GeneratingChunks>()
     .init_resource::<ChunkData>()
     .init_resource::<SentToGpuTime>()
+    .init_resource::<WorkerMapSlots>()
     .add_message::<DoneGeneratingChunkMessage>();
 }

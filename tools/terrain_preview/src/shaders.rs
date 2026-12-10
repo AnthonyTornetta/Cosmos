@@ -73,8 +73,9 @@ struct PreviewParams {
     output: vec4<u32>,
 }
 
-@group(0) @binding(6) var<storage, read_write> preview: array<SurfaceNode>;
-@group(0) @binding(7) var<uniform> preview_params: PreviewParams;
+// 5-7 are the game's (`columns` and the planet map).
+@group(0) @binding(8) var<storage, read_write> preview: array<SurfaceNode>;
+@group(0) @binding(9) var<uniform> preview_params: PreviewParams;
 
 @compute @workgroup_size(256)
 fn preview_surface(@builtin(global_invocation_id) invocation_id: vec3<u32>) {

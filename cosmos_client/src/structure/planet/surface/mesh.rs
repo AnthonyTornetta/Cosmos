@@ -21,8 +21,8 @@ const MAX_SIDE_CELLS: u32 = 64;
 pub enum FaceBlock {
     /// Terrain at `depth` blocks below the column's top, with the biome of sample `sample`.
     Land { sample: usize, depth: u32 },
-    /// The planet's sea.
-    Sea,
+    /// Water: the sea, a lake or a river.
+    Water,
 }
 
 /// One block face to draw.
@@ -40,9 +40,7 @@ pub struct ColumnFace {
 pub struct PatchContext<'a> {
     /// The planet's width in blocks.
     pub planet_blocks: f32,
-    /// Sea level radius in blocks (as `Planet::surface_distance` measures).
-    pub sea_level: f32,
-    /// Whether the planet has a sea that fills everything below sea level.
+    /// Whether the planet has water (a sea block) to fill its seas, lakes and rivers with.
     pub has_sea: bool,
     /// Planet-local boxes (min, max) drawn by the voxel LOD.
     pub voxel_coverage: &'a [(Vec3, Vec3)],
@@ -63,7 +61,7 @@ struct Column {
     on_face: bool,
     /// Outer edge of the top terrain cell, along the face's axis.
     land_top: f32,
-    /// Outer edge of the top cell including sea.
+    /// Outer edge of the top cell including water.
     top: f32,
     /// The voxel LOD draws this column instead.
     covered: bool,
@@ -104,11 +102,9 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
             let land_top = quantize(height, cell, positive);
 
             let mut top = land_top;
-            if context.has_sea {
-                let sea_height = height_at_radius(uv, context.sea_level);
-                if sea_height > height {
-                    top = top.max(quantize(sea_height, cell, positive));
-                }
+            let water_height = samples[idx].water_radius;
+            if context.has_sea && water_height > height {
+                top = top.max(quantize(water_height, cell, positive));
             }
             let center_uv = [uv[0] + cell / 2.0, uv[1] + cell / 2.0];
             let covered = in_coverage(face_point(key.face, center_uv, top - cell / 2.0), context.voxel_coverage);
@@ -147,7 +143,7 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
             let block_of = |k: u32| {
                 let cube_top = col.top - k as f32 * cell;
                 if cube_top > col.land_top {
-                    FaceBlock::Sea
+                    FaceBlock::Water
                 } else {
                     FaceBlock::Land {
                         sample,
@@ -211,7 +207,6 @@ mod tests {
     fn context(coverage: &[(Vec3, Vec3)]) -> PatchContext<'_> {
         PatchContext {
             planet_blocks: BLOCKS,
-            sea_level: SEA,
             has_sea: true,
             voxel_coverage: coverage,
         }
@@ -232,6 +227,7 @@ mod tests {
                     temperature: 50.0,
                     humidity: 50.0,
                     elevation: 50.0,
+                    water_radius: height_at_radius(uv, SEA),
                 }
             })
             .collect()
@@ -298,11 +294,11 @@ mod tests {
     }
 
     #[test]
-    fn underwater_columns_show_sea() {
+    fn underwater_columns_show_water() {
         let key = middle_patch(2);
         let result = build_patch_faces(key, &flat(key, SEA - 50.0), &context(&[]));
         let up = face_point(2, [0.0, 0.0], 1.0);
-        assert!(result.faces.iter().filter(|f| f.direction == up).all(|f| f.block == FaceBlock::Sea));
+        assert!(result.faces.iter().filter(|f| f.direction == up).all(|f| f.block == FaceBlock::Water));
     }
 
     #[test]

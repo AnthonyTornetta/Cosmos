@@ -3,8 +3,8 @@ import package::cosmos::shaders::biosphere::generation_utils::{
     TerrainData,
     BF_BACK, BF_FRONT, BF_LEFT, BF_RIGHT, BF_TOP, BF_BOTTOM,
     planet_face_relative,
-    calculate_climate,
     pack_biome_parameters,
+    WATER_FLAG,
     fastfloor_i,
     lp_radius,
 };
@@ -25,9 +25,8 @@ fn default_generate_surface(
     param: GenerationParams,
     surface_point: vec3<f32>,
 ) -> SurfaceNode {
-    let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y);
-    let climate = calculate_climate(shape.sample_point);
-    return SurfaceNode(shape.surface_radius, climate.x, climate.y, shape.elevation);
+    let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y, param.map);
+    return SurfaceNode(shape.surface_radius, shape.temperature, shape.humidity, shape.elevation, shape.water_radius);
 }
 
 fn depth_at(param: GenerationParams, chunk: u32, p: vec3<f32>) -> i32 {
@@ -92,6 +91,10 @@ fn default_generate_voxel(
     var biome_data = 0u;
     if depth_here >= 0 {
         biome_data = pack_biome_parameters(surface.temperature, surface.humidity, surface.elevation);
+    } else if fastfloor_i(lp_radius(coords_vec3)) <= fastfloor_i(surface.water_radius) {
+        // Same rule the sea always used: a block is water if its distance, rounded down, is at
+        // most the water surface's, rounded down.
+        biome_data = WATER_FLAG;
     }
 
     return TerrainData(depth_here, biome_data);

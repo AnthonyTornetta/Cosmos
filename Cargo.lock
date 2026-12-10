@@ -2860,6 +2860,7 @@ dependencies = [
  "bincode",
  "bitflags 2.13.2",
  "bytemuck",
+ "cosmos_planet_map",
  "derive_more",
  "itertools 0.15.0",
  "lz4_flex",
@@ -2874,6 +2875,10 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
 ]
+
+[[package]]
+name = "cosmos_planet_map"
+version = "0.0.9"
 
 [[package]]
 name = "cosmos_server"

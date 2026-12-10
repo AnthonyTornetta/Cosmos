@@ -13,6 +13,8 @@ struct GenerationParams {
     sea_level: vec4<f32>,
     scale: vec4<f32>,
     biosphere_id: vec4<u32>,
+    /// Where the planet's map is in the map buffers (see `planet_map.wesl`).
+    map: vec4<u32>,
 }
 
 /// References the noise tables without changing anything.
@@ -121,28 +123,10 @@ fn terrain_seed_offset(seed: vec4<u32>) -> vec3<f32> {
     ) * 0.125;
 }
 
-/// Returns (temperature, humidity), each in [0, 100).
-fn calculate_climate(sample_point: vec3<f32>) -> vec2<f32> {
-    // Random values I made up
-    let humidity_seed: vec3<f32> = vec3(f32(630.0), f32(238.0), f32(129.0));
-    let temperature_seed: vec3<f32> = vec3(f32(410.0), f32(378.0), f32(160.0));
-
-    let delta = f32(0.001);
-
-    let lx = sample_point.x * delta;
-    let ly = sample_point.y * delta;
-    let lz = sample_point.z * delta;
-
-    var temperature = noise(temperature_seed.x + lx, temperature_seed.y + ly, temperature_seed.z + lz);
-    var humidity = noise(humidity_seed.x + lx, humidity_seed.y + ly, humidity_seed.z + lz);
-
-    // Clamps all values to be [0, 100.0)
-
-    temperature = (max(min(temperature, f32(0.999)), f32(-1.0)) * 0.5 + 0.5) * 100.0;
-    humidity = (max(min(humidity, f32(0.999)), f32(-1.0)) * 0.5 + 0.5) * 100.0;
-
-    return vec2(temperature, humidity);
-}
+/// Set in `TerrainData::data` for air blocks that are under water (the sea, a lake or a river).
+///
+/// Must match `TerrainData::WATER_FLAG` on the CPU.
+const WATER_FLAG: u32 = 0x01000000u;
 
 /// Packs biome parameters (each in [0, 100]) into the format the CPU expects.
 fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32) -> u32 {

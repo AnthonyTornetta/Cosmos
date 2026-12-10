@@ -12,8 +12,13 @@ import package::cosmos::shaders::biosphere::generation_utils::{
     lp_radius,
 };
 
+import package::cosmos::shaders::biosphere::planet_map::{
+    touch_planet_map,
+};
+
 import package::cosmos::shaders::biosphere::surface_lattice::{
     SurfaceNode,
+    columns,
     face_axis,
     face_sign,
     from_face_space,
@@ -88,8 +93,14 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     let param = patch_params.generation;
     let sea_level = param.sea_level.x;
 
-    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0);
-    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0);
+    if patch_count == 0xffffffffu {
+        // Never runs. Binding 5 (`columns`) is only used by voxel generation, but the patch
+        // worker binds a placeholder there so the map can use the same binding numbers.
+        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0);
+    }
+
+    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0);
+    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0);
 
     let top = height_at_radius(uv.x, uv.y, sea_level + MAX_HEIGHT_ABOVE_SEA);
     let bottom = height_at_radius(uv.x, uv.y, max(sea_level - MAX_DEPTH_BELOW_SEA, 1.0));
@@ -142,7 +153,11 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     surface = solid_surface;
     let height = solid;
 
-    // For patches, `surface_radius` holds the column's height along the face axis instead.
+    // For patches, `surface_radius` and `water_radius` hold heights along the face axis instead:
+    // the column's top, and the top of the water above it (0 if none).
     surface.surface_radius = height;
+    if solid_surface.water_radius > 0.0 {
+        surface.water_radius = height_at_radius(uv.x, uv.y, solid_surface.water_radius);
+    }
     patch_nodes[idx] = surface;
 }

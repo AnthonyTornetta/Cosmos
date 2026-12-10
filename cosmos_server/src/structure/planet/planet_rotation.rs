@@ -84,14 +84,16 @@ fn rotate_planets(
 fn add_planet_rotation(
     mut commands: Commands,
     server_seed: Res<ServerSeed>,
-    q_planets_without_rotation: Query<(Entity, &Location), (With<Planet>, Without<PlanetRotation>)>,
+    q_planets_without_rotation: Query<(Entity, &Location, &Transform), (With<Planet>, Without<PlanetRotation>)>,
 ) {
-    for (ent, location) in q_planets_without_rotation.iter() {
+    for (ent, location, transform) in q_planets_without_rotation.iter() {
         let mut rng = get_rng_for_sector(&server_seed, &location.sector);
 
         commands.entity(ent).insert(PlanetRotation {
             duration_per_revolution: Duration::from_mins(rng.random_range(40..=180)),
-            axis: Dir3::new(Vec3::new(rng.random(), rng.random(), rng.random()).normalize_or_zero()).unwrap_or(Dir3::Y),
+            // Planets spin around their own Y axis: the planet map puts the poles (and their
+            // cold climates) there.
+            axis: transform.rotation * Dir3::Y,
         });
     }
 }

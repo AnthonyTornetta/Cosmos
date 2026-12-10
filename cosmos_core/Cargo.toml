@@ -33,6 +33,7 @@ default = [
 ]
 
 [dependencies]
+cosmos_planet_map = { path = "../cosmos_planet_map" }
 bevy = { workspace = true }
 bevy_renet = { workspace = true, features = [ "steam" ] }
 renet_steam = { workspace = true }

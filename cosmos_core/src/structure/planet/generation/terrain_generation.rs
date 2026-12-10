@@ -8,6 +8,7 @@
 
 use std::{mem::size_of, time::Duration};
 
+use super::planet_map;
 use crate::structure::chunk::CHUNK_DIMENSIONS_USIZE;
 use bevy::prelude::*;
 use bevy_app_compute::prelude::*;
@@ -28,8 +29,8 @@ pub const DIMS: usize = CHUNK_DIMENSIONS_USIZE * CHUNK_DIMENSIONS_USIZE * CHUNK_
 pub const SURFACE_LATTICE_SIZE: usize = 72;
 /// Number of surface lattice nodes reserved for all chunks generated in one GPU call (6 faces per chunk).
 pub const SURFACE_LATTICE_DIMS: usize = SURFACE_LATTICE_SIZE * SURFACE_LATTICE_SIZE * 6 * N_CHUNKS as usize;
-/// Bytes per surface lattice node (`SurfaceNode` in the shader: four `f32`s).
-const SURFACE_LATTICE_NODE_SIZE: usize = 4 * size_of::<f32>();
+/// Bytes per surface lattice node (`SurfaceNode` in the shader: five `f32`s).
+const SURFACE_LATTICE_NODE_SIZE: usize = 5 * size_of::<f32>();
 
 #[derive(Default, Debug, ShaderType, Pod, Zeroable, Clone, Copy)]
 #[repr(C)]
@@ -54,6 +55,8 @@ pub struct GenerationParams {
     ///
     /// This only stores one value, but is stored as a `U32Vec4` for padding reasons. All fields of the `U32Vec4` store the same number.
     pub biosphere_id: U32Vec4,
+    /// Where the planet's map is in the worker's map buffers. See [`super::planet_map::gpu::map_reference`].
+    pub map: U32Vec4,
 }
 
 #[derive(Default, Debug, ShaderType, Pod, Zeroable, Clone, Copy)]
@@ -66,7 +69,20 @@ pub struct TerrainData {
     ///
     /// Data should be packed in the GPU like so - each being an 8-bit unsigned number:
     /// `temperature_u32 << 16 | humidity_u32 << 8 | elevation_u32;`
+    ///
+    /// For air blocks (negative depth), this is [`TerrainData::WATER_FLAG`] if the block is under
+    /// water (the sea, a lake or a river), and 0 otherwise.
     pub data: u32,
+}
+
+impl TerrainData {
+    /// See [`TerrainData::data`]. Must match `WATER_FLAG` in `generation_utils.wesl`.
+    pub const WATER_FLAG: u32 = 0x0100_0000;
+
+    /// True if this is an air block under water.
+    pub fn is_water(&self) -> bool {
+        self.depth < 0 && self.data & Self::WATER_FLAG != 0
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -210,6 +226,18 @@ pub const GRAD_TABLE: [Vec3; 24] = [
     Vec3::new(4.0, -4.0, -11.0),
 ];
 
+/// The buffers bound by both voxel generation passes. A buffer's binding number is its index here.
+const BINDINGS: [&str; 8] = [
+    "permutation_table",
+    "params",
+    "chunk_count",
+    "values",
+    "grad_table",
+    "columns",
+    planet_map::gpu::TEXELS_BUFFER,
+    planet_map::gpu::RIVERS_BUFFER,
+];
+
 impl ComputeWorker for BiosphereShaderWorker {
     fn build(world: &mut bevy::prelude::World) -> AppComputeWorker<Self> {
         assert!((DIMS as u32).is_multiple_of(WORKGROUP_SIZE));
@@ -226,15 +254,11 @@ impl ComputeWorker for BiosphereShaderWorker {
             .add_empty_staging("values", size_of::<[TerrainData; DIMS]>() as u64)
             .add_uniform("grad_table", &GRAD_TABLE)
             .add_empty_storage("columns", (SURFACE_LATTICE_DIMS * SURFACE_LATTICE_NODE_SIZE) as u64)
+            .add_empty_storage(planet_map::gpu::TEXELS_BUFFER, planet_map::gpu::texel_buffer_size())
+            .add_empty_storage(planet_map::gpu::RIVERS_BUFFER, planet_map::gpu::river_buffer_size())
             // Binding numbers are the index into these lists, so both passes bind the same buffers in the same order.
-            .add_pass::<SurfaceLatticeShaderInstance>(
-                [SURFACE_LATTICE_DIMS as u32 / WORKGROUP_SIZE, 1, 1],
-                &["permutation_table", "params", "chunk_count", "values", "grad_table", "columns"],
-            )
-            .add_pass::<ComputeShaderInstance>(
-                [DIMS as u32 / WORKGROUP_SIZE, 1, 1],
-                &["permutation_table", "params", "chunk_count", "values", "grad_table", "columns"],
-            )
+            .add_pass::<SurfaceLatticeShaderInstance>([SURFACE_LATTICE_DIMS as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
+            .add_pass::<ComputeShaderInstance>([DIMS as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
             .asynchronous(Some(Duration::from_millis(100)))
             .build()
     }
