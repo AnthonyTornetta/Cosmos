@@ -123,14 +123,14 @@ fn interval_abs_min(lo: f32, hi: f32) -> f32 {
 /// Works out which lattice nodes of `face` a chunk needs.
 ///
 /// Both compute passes call this with the same inputs, so they always agree on the layout. The
-/// chunk's bounds are padded by one voxel so that the voxel above any voxel in the chunk can also
-/// be sampled.
+/// chunk's bounds are padded by two voxels: the voxel pass samples the voxel above each voxel,
+/// and the surface's slope one voxel to either side of that.
 fn face_footprint(param: GenerationParams, face: u32) -> FaceFootprint {
     var result = FaceFootprint(false, vec2(0), vec2(0u), 1.0);
 
     let scale = param.scale.x;
-    let lo_world = param.chunk_coords.xyz - vec3(scale);
-    let hi_world = param.chunk_coords.xyz + vec3(CHUNK_DIMENSIONS_F32 * scale);
+    let lo_world = param.chunk_coords.xyz - vec3(2.0 * scale);
+    let hi_world = param.chunk_coords.xyz + vec3((CHUNK_DIMENSIONS_F32 + 1.0) * scale);
 
     let axis = face_axis(face);
     let sign = face_sign(face);
@@ -202,7 +202,7 @@ fn mix_nodes(a: SurfaceNode, b: SurfaceNode, t: f32) -> SurfaceNode {
 
 /// Bilinearly interpolates the surface lattice of `chunk` in the direction of `p`.
 ///
-/// `p` must be within the chunk's bounds (padded by one voxel), relative to the planet's center.
+/// `p` must be within the chunk's bounds (padded by two voxels), relative to the planet's center.
 fn sample_surface(param: GenerationParams, chunk: u32, p: vec3<f32>) -> SurfaceNode {
     let face = lattice_face(p);
     let footprint = face_footprint(param, face);

@@ -400,12 +400,18 @@ fn check_slice(gpu: &Gpu, planet: &Planet, voxels: &[[f32; 3]], depths: &[i32]) 
         let c = [q[0] / q[2].abs(), q[1] / q[2].abs()];
         let exact = gpu.preview_surface(planet.params([0.0; 3], 1.0), face, c, 0.0, 1)[0].surface_radius;
         let expected = (exact - render::lp_radius(*world)).floor() as i32;
+        // Overhangs (`OVERHANG_REACH` in `default_generation.wesl`) can move the surface up to 9
+        // blocks, and caves turn rock into air, so only voxels outside the overhang band count,
+        // and air where rock was expected is fine.
+        if expected.abs() <= 10 || (depths[i] < 0 && expected >= 0) {
+            continue;
+        }
         if (depths[i] - expected).abs() > 2 {
             bad.push((world, depths[i], expected));
         }
     }
     println!(
-        "check: {} of {} sampled voxels differ from the direct surface by more than 2 blocks",
+        "check: {} of {} sampled voxels differ from the direct surface by more than 2 blocks (ignoring overhangs and caves)",
         bad.len(),
         voxels.len().div_ceil(97)
     );
