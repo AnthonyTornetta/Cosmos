@@ -8,6 +8,10 @@ edition = "2024"
 [features]
 print-schedule = []
 
+# Records a Chrome trace of every system and render step (trace-*.json in the working directory).
+# Open it in https://ui.perfetto.dev.
+trace = ["bevy/trace_chrome"]
+
 extra-build-checks = [
     "cosmos_core/extra-build-checks"
 ]

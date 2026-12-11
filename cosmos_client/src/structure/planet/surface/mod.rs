@@ -15,6 +15,7 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
     render::renderer::RenderQueue,
+    tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
 };
 use bevy_app_compute::prelude::{AppComputeWorker, AppComputeWorkerPlugin, BevyEasyComputeSet};
 use cosmos_core::{
@@ -411,147 +412,258 @@ fn build_patch_meshes<'a>(
         .collect()
 }
 
-fn update_patch_meshes(
-    mut commands: Commands,
+/// The most patches meshed in one background batch, so finished meshes show up steadily.
+const MAX_PATCHES_PER_MESH_BATCH: usize = 64;
+
+/// A patch's finished meshes, one per texture-array dimension.
+struct BuiltPatch {
+    planet: Entity,
+    key: NodeKey,
+    origin: Vec3,
+    meshes: Vec<(u32, Mesh)>,
+}
+
+/// The most finished patches put in the world per frame: each brings new meshes to upload.
+const MAX_PATCHES_SHOWN_PER_FRAME: usize = 12;
+
+#[derive(Resource, Default)]
+/// Patches being meshed off the main thread, one batch at a time, and finished ones waiting to be
+/// put in the world.
+struct PatchMeshing {
+    task: Option<Task<Vec<BuiltPatch>>>,
+    finished: VecDeque<BuiltPatch>,
+}
+
+/// Starts meshing patches that need it, in the background.
+fn start_patch_meshing(
     mut q_planets: Query<(Entity, &Structure, &BiosphereMarker, &mut PlanetSurface)>,
-    biospheres: Res<Registry<Biosphere>>,
-    biosphere_biomes: Res<Registry<BiosphereBiomesRegistry>>,
-    biomes: Res<Registry<Biome>>,
-    blocks: Res<Registry<Block>>,
+    mut meshing: ResMut<PatchMeshing>,
+    biospheres: Res<ReadOnlyRegistry<Biosphere>>,
+    biosphere_biomes: Res<ReadOnlyRegistry<BiosphereBiomesRegistry>>,
+    biomes: Res<ReadOnlyRegistry<Biome>>,
+    blocks: Res<ReadOnlyRegistry<Block>>,
     block_meshes: Res<ReadOnlyBlockMeshRegistry>,
     block_textures: Res<ReadOnlyRegistry<BlockTextureIndex>>,
+    materials: Res<ReadOnlyRegistry<MaterialDefinition>>,
+) {
+    if meshing.task.is_some() || !meshing.finished.is_empty() {
+        return;
+    }
+
+    /// One planet's share of the batch.
+    struct PlanetJob {
+        planet: Entity,
+        biosphere: String,
+        planet_blocks: f32,
+        sea: f32,
+        voxel_coverage: Vec<(Vec3, Vec3)>,
+        patches: Vec<(NodeKey, Arc<Vec<SurfaceNode>>)>,
+    }
+
+    let mut jobs = vec![];
+    let mut room = MAX_PATCHES_PER_MESH_BATCH;
+    for (planet, structure, biosphere_marker, mut surface) in &mut q_planets {
+        if room == 0 {
+            break;
+        }
+        let Some(biosphere) = biospheres.registry().from_id(biosphere_marker.biosphere_name()).cloned() else {
+            continue;
+        };
+        let mut patches = vec![];
+        for (key, patch) in surface.patches.iter_mut() {
+            if patches.len() == room {
+                break;
+            }
+            if !patch.needs_mesh {
+                continue;
+            }
+            let Some(samples) = patch.samples.clone() else {
+                continue;
+            };
+            // Cleared now: if it's needed again while this batch runs, it's meshed again after.
+            patch.needs_mesh = false;
+            patches.push((*key, samples));
+        }
+        if patches.is_empty() {
+            continue;
+        }
+        room -= patches.len();
+        jobs.push(PlanetJob {
+            planet,
+            biosphere: biosphere_marker.biosphere_name().to_owned(),
+            planet_blocks: planet_blocks(structure),
+            sea: sea_level(structure, &biosphere),
+            voxel_coverage: surface.voxel_coverage.clone(),
+            patches,
+        });
+    }
+    if jobs.is_empty() {
+        return;
+    }
+
+    let (biospheres, biosphere_biomes, biomes, blocks) = (biospheres.clone(), biosphere_biomes.clone(), biomes.clone(), blocks.clone());
+    let (block_meshes, block_textures, materials) = (block_meshes.clone(), block_textures.clone(), materials.clone());
+
+    meshing.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+        let (biospheres, biosphere_biomes, biomes, blocks) =
+            (biospheres.registry(), biosphere_biomes.registry(), biomes.registry(), blocks.registry());
+        let (block_meshes, block_textures, materials) = (block_meshes.registry(), block_textures.registry(), materials.registry());
+        let Some(lod_material) = materials.from_id("cosmos:lod") else {
+            return vec![];
+        };
+        let meshing = BlockMeshing {
+            meshes: &block_meshes,
+            textures: &block_textures,
+            lod_material,
+        };
+
+        let mut built = vec![];
+        for job in jobs {
+            let (Some(biosphere), Some(this_biomes)) = (biospheres.from_id(&job.biosphere), biosphere_biomes.from_id(&job.biosphere)) else {
+                continue;
+            };
+            let sea_block = biosphere.sea_level_block().and_then(|b| blocks.from_id(b));
+            let context = PatchContext {
+                planet_blocks: job.planet_blocks,
+                has_sea: sea_block.is_some(),
+                voxel_coverage: &job.voxel_coverage,
+            };
+
+            built.extend(
+                job.patches
+                    .par_iter()
+                    .map(|(key, samples)| {
+                        let faces = build_patch_faces(*key, samples, &context);
+                        let biome_at = |sample: usize| {
+                            let s = &samples[sample];
+                            this_biomes.ideal_biome_for(
+                                BiomeParameters {
+                                    ideal_temperature: s.temperature.clamp(0.0, 99.9),
+                                    ideal_humidity: s.humidity.clamp(0.0, 99.9),
+                                    ideal_elevation: s.elevation.clamp(0.0, 100.0),
+                                },
+                                &biomes,
+                            )
+                        };
+                        let block_for = |block: FaceBlock| match block {
+                            FaceBlock::Water => sea_block,
+                            FaceBlock::Land { sample, depth } => Some(biome_at(sample).block_layers().block_for_depth(depth as u64)),
+                            FaceBlock::Canopy { sample, species } => {
+                                let biome = biome_at(sample);
+                                // Biomes without this species show their ground instead.
+                                TreeSpecies::from_gpu(species)
+                                    .and_then(|species| biome.tree_block(species, TreePart::Leaves))
+                                    .or_else(|| Some(biome.block_layers().block_for_depth(0)))
+                            }
+                        };
+                        let origin = key.bounds(job.planet_blocks, job.sea).0;
+                        BuiltPatch {
+                            planet: job.planet,
+                            key: *key,
+                            origin,
+                            meshes: build_patch_meshes(key.face, &faces, origin, block_for, &meshing),
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        built
+    }));
+}
+
+/// Puts finished patch meshes in the world.
+fn finish_patch_meshing(
+    mut commands: Commands,
+    mut meshing: ResMut<PatchMeshing>,
+    mut q_planets: Query<&mut PlanetSurface>,
     materials: Res<ReadOnlyRegistry<MaterialDefinition>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut add_material: MessageWriter<AddMaterialMessage>,
 ) {
-    let block_meshes = block_meshes.registry();
-    let block_textures = block_textures.registry();
+    if let Some(task) = meshing.task.as_mut()
+        && let Some(built) = future::block_on(future::poll_once(task))
+    {
+        meshing.task = None;
+        meshing.finished.extend(built);
+    }
+    if meshing.finished.is_empty() {
+        return;
+    }
+    let shown = meshing.finished.len().min(MAX_PATCHES_SHOWN_PER_FRAME);
+
     let materials = materials.registry();
     let Some(lod_material) = materials.from_id("cosmos:lod") else {
         return;
     };
-    let meshing = BlockMeshing {
-        meshes: &block_meshes,
-        textures: &block_textures,
-        lod_material,
-    };
 
-    for (planet_entity, structure, biosphere_marker, mut surface) in &mut q_planets {
-        let todo: Vec<(NodeKey, Arc<Vec<SurfaceNode>>)> = surface
-            .patches
-            .iter()
-            .filter(|(_, p)| p.needs_mesh)
-            .filter_map(|(k, p)| Some((*k, p.samples.clone()?)))
-            .collect();
-        if todo.is_empty() {
-            continue;
-        }
-
-        let Some(biosphere) = biospheres.from_id(biosphere_marker.biosphere_name()) else {
+    for BuiltPatch {
+        planet,
+        key,
+        origin,
+        meshes: patch_meshes,
+    } in meshing.finished.drain(..shown)
+    {
+        // The patch may have been deleted while it was being meshed.
+        let Ok(mut surface) = q_planets.get_mut(planet) else {
             continue;
         };
-        let Some(this_biomes) = biosphere_biomes.from_id(biosphere_marker.biosphere_name()) else {
+        let Some(patch) = surface.patches.get_mut(&key) else {
             continue;
         };
-        let sea_block = biosphere.sea_level_block().and_then(|b| blocks.from_id(b));
-        let sea = sea_level(structure, biosphere);
-        let planet_blocks = planet_blocks(structure);
 
-        let context = PatchContext {
-            planet_blocks,
-            has_sea: sea_block.is_some(),
-            voxel_coverage: &surface.voxel_coverage,
-        };
-
-        let built: Vec<(NodeKey, Vec3, Vec<(u32, Mesh)>)> = todo
-            .par_iter()
-            .map(|(key, samples)| {
-                let faces = build_patch_faces(*key, samples, &context);
-                let biome_at = |sample: usize| {
-                    let s = &samples[sample];
-                    this_biomes.ideal_biome_for(
-                        BiomeParameters {
-                            ideal_temperature: s.temperature.clamp(0.0, 99.9),
-                            ideal_humidity: s.humidity.clamp(0.0, 99.9),
-                            ideal_elevation: s.elevation.clamp(0.0, 100.0),
-                        },
-                        &biomes,
-                    )
-                };
-                let block_for = |block: FaceBlock| match block {
-                    FaceBlock::Water => sea_block,
-                    FaceBlock::Land { sample, depth } => Some(biome_at(sample).block_layers().block_for_depth(depth as u64)),
-                    FaceBlock::Canopy { sample, species } => {
-                        let biome = biome_at(sample);
-                        // Biomes without this species show their ground instead.
-                        TreeSpecies::from_gpu(species)
-                            .and_then(|species| biome.tree_block(species, TreePart::Leaves))
-                            .or_else(|| Some(biome.block_layers().block_for_depth(0)))
-                    }
-                };
-                let origin = key.bounds(planet_blocks, sea).0;
-                (*key, origin, build_patch_meshes(key.face, &faces, origin, block_for, &meshing))
-            })
-            .collect();
-
-        for (key, origin, patch_meshes) in built {
-            let Some(patch) = surface.patches.get_mut(&key) else {
-                continue;
-            };
-            patch.needs_mesh = false;
-
-            // The patch entity holds the position and visibility; its children are the meshes.
-            // New patches start hidden until the next selection shows them.
-            let entity = match patch.entity {
-                Some(entity) => {
-                    commands.entity(entity).despawn_related::<Children>();
-                    entity
-                }
-                None => {
-                    let entity = commands
-                        .spawn((
-                            Name::new(format!("Surface patch {key:?}")),
-                            Transform::from_translation(origin),
-                            Visibility::Hidden,
-                            DespawnWithStructure,
-                        ))
-                        .id();
-                    commands.entity(planet_entity).add_child(entity);
-                    patch.entity = Some(entity);
-                    entity
-                }
-            };
-
-            for (dimension, mesh) in patch_meshes {
-                let child = commands
+        // The patch entity holds the position and visibility; its children are the meshes.
+        // New patches start hidden until the next selection shows them.
+        let entity = match patch.entity {
+            Some(entity) => {
+                commands.entity(entity).despawn_related::<Children>();
+                entity
+            }
+            None => {
+                let entity = commands
                     .spawn((
-                        Mesh3d(meshes.add(mesh)),
-                        Transform::default(),
-                        Visibility::Inherited,
-                        NotShadowCaster,
+                        Name::new(format!("Surface patch {key:?}")),
+                        Transform::from_translation(origin),
+                        Visibility::Hidden,
                         DespawnWithStructure,
                     ))
                     .id();
-                commands.entity(entity).add_child(child);
-                add_material.write(AddMaterialMessage {
-                    entity: child,
-                    add_material_id: lod_material.id(),
-                    texture_dimensions_index: dimension,
-                    material_type: MaterialType::FarAway,
-                });
+                commands.entity(planet).add_child(entity);
+                patch.entity = Some(entity);
+                entity
             }
+        };
+
+        for (dimension, mesh) in patch_meshes {
+            let child = commands
+                .spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    Transform::default(),
+                    Visibility::Inherited,
+                    NotShadowCaster,
+                    DespawnWithStructure,
+                ))
+                .id();
+            commands.entity(entity).add_child(child);
+            add_material.write(AddMaterialMessage {
+                entity: child,
+                add_material_id: lod_material.id(),
+                texture_dimensions_index: dimension,
+                material_type: MaterialType::FarAway,
+            });
         }
     }
 }
 
 fn reset_patch_queue(mut commands: Commands) {
     commands.insert_resource(PatchQueue::default());
+    commands.insert_resource(PatchMeshing::default());
 }
 
 pub(super) fn register(app: &mut App) {
     app.add_plugins(AppComputeWorkerPlugin::<SurfacePatchWorker>::default())
         .init_resource::<PatchQueue>()
         .init_resource::<PatchMapSlots>()
+        .init_resource::<PatchMeshing>()
         .add_systems(OnExit(GameState::LoadingWorld), worker::add_surface_patch_worker)
         .add_systems(
             OnEnter(GameState::Playing),
@@ -565,7 +677,8 @@ pub(super) fn register(app: &mut App) {
                 select_patches,
                 send_patches_to_gpu,
                 read_patches_from_gpu,
-                update_patch_meshes,
+                start_patch_meshing,
+                finish_patch_meshing,
             )
                 .chain()
                 .before(BevyEasyComputeSet::ExtractPipelines)

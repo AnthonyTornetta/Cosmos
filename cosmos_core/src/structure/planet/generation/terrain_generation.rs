@@ -6,7 +6,7 @@
 // file. Probably one of the derives.
 #![allow(dead_code)]
 
-use std::{mem::size_of, time::Duration};
+use std::mem::size_of;
 
 use super::{
     biome::{TreePart, TreeSpecies},
@@ -300,7 +300,8 @@ impl ComputeWorker for BiosphereShaderWorker {
                 &BINDINGS,
             )
             .add_pass::<ComputeShaderInstance>([DIMS as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
-            .asynchronous(Some(Duration::from_millis(100)))
+            // Never wait on the GPU from the main thread: the batch is read once it's finished.
+            .asynchronous(None)
             .build()
     }
 }

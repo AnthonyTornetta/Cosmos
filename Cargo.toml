@@ -77,3 +77,7 @@ opt-level = 3
 # Makes rapier faster
 [profile.release]
 codegen-units = 1
+
+# TEMPORARY: the non-blocking readback branch of bevy_easy_compute, until it's pushed and `rev` above is bumped.
+[patch."https://github.com/AnthonyTornetta/bevy_easy_compute"]
+bevy_app_compute = { path = "../programming/rust/bevy_easy_compute" }
