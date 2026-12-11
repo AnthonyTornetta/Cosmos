@@ -24,7 +24,7 @@ use crate::asset::{
 };
 
 mod custom_blocks;
-mod lod_renderer;
+pub(crate) mod lod_renderer;
 pub mod mesh_delayer;
 mod panorama;
 pub(crate) mod structure_renderer;

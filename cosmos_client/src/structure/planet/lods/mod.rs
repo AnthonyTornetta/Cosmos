@@ -844,6 +844,15 @@ fn recursively_change(lod_requst: &mut LodRequest, steps: &[usize], chunk: LodCh
     }
 }
 
+/// Whether any node of `lod` has been generated but not meshed yet.
+pub(crate) fn has_unmeshed_nodes(lod: &Lod) -> bool {
+    match lod {
+        Lod::None => false,
+        Lod::Single(_, dirty) => *dirty,
+        Lod::Children(children) => children.iter().any(has_unmeshed_nodes),
+    }
+}
+
 /// Planet-local boxes (min, max) where the voxel LOD draws terrain: every octree node at or below
 /// [`MAX_VOXEL_LOD_SCALE`] whose voxels have all been meshed. The surface heightfield stays out of
 /// these, so it keeps drawing an area until the voxels there are ready.
