@@ -4,6 +4,7 @@ use std::{
 };
 
 use bevy::{
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::renderer::RenderQueue,
     tasks::{AsyncComputeTaskPool, Task},
@@ -47,7 +48,8 @@ enum LodRequest {
     Same,
     /// Nothing is drawn here with voxels (it's beyond [`MAX_VOXEL_LOD_SCALE`]).
     Empty,
-    Single,
+    /// Waiting for this chunk to be generated.
+    Single(LodKey),
     /// Breaks a single cube into 8 sub-cubes.
     ///
     /// The indicies of each cube follow a clockwise direction starting on the bottom-left-back
@@ -64,7 +66,31 @@ enum LodRequest {
     /// +-----------+
     /// ```
     Multi(Box<[LodRequest; 8]>),
-    Done(Box<LodChunk>),
+    Done(LodKey, Box<LodChunk>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Identifies a LOD chunk by where it is and its scale, so one generated for an abandoned request
+/// can fill the same chunk in the next one.
+struct LodKey {
+    structure: Entity,
+    /// The bits of the chunk's corner (`GenerationParams::chunk_coords`).
+    corner: [u32; 3],
+    /// The bits of the chunk's scale.
+    scale: u32,
+}
+
+#[derive(Resource, Default)]
+/// LOD chunks generated, or being generated, outside of the request that needs them.
+///
+/// When the player moves on before a request finishes, it's replaced by one for where they are now
+/// (see [`generate_player_lods`]). The chunks the old request already generated, and the ones the
+/// GPU is still working on, are kept here so the new request reuses them.
+struct LodGenerationProgress {
+    /// Generated chunks not yet part of a request.
+    finished: HashMap<LodKey, LodChunk>,
+    /// Chunks sent to the GPU whose results haven't come back yet.
+    in_flight: HashSet<LodKey>,
 }
 
 #[derive(Debug, Component)]
@@ -83,11 +109,23 @@ pub(crate) struct NeedsGeneratedChunk {
 #[derive(Resource, Debug, Default)]
 pub(crate) struct NeedGeneratedLodChunks(Vec<NeedsGeneratedChunk>);
 
+impl NeedsGeneratedChunk {
+    fn key(&self) -> LodKey {
+        let corner = self.generation_params.chunk_coords;
+        LodKey {
+            structure: self.structure_entity,
+            corner: [corner.x.to_bits(), corner.y.to_bits(), corner.z.to_bits()],
+            scale: self.scale.to_bits(),
+        }
+    }
+}
+
 #[derive(Resource, Debug, Default)]
 pub(crate) struct GeneratingLodChunks(Vec<NeedsGeneratedChunk>);
 
 struct GeneratedLodChunk {
     structure_entity: Entity,
+    key: LodKey,
     steps: Vec<usize>,
     chunk: LodChunk,
 }
@@ -124,7 +162,7 @@ fn create_lod_request(
         return match current_lod {
             Some(Lod::Single(_, _)) => LodRequest::Same,
             _ => {
-                add_new_needs_generated_chunk(
+                let key = add_new_needs_generated_chunk(
                     min_block_range_inclusive,
                     max_block_range_exclusive,
                     structure,
@@ -137,7 +175,7 @@ fn create_lod_request(
                     biospheres,
                 );
 
-                LodRequest::Single
+                LodRequest::Single(key)
             }
         };
     }
@@ -157,7 +195,7 @@ fn create_lod_request(
         match current_lod {
             Some(Lod::Single(_, _)) => LodRequest::Same,
             _ => {
-                add_new_needs_generated_chunk(
+                let key = add_new_needs_generated_chunk(
                     min_block_range_inclusive,
                     max_block_range_exclusive,
                     structure,
@@ -170,7 +208,7 @@ fn create_lod_request(
                     biospheres,
                 );
 
-                LodRequest::Single
+                LodRequest::Single(key)
             }
         }
     } else {
@@ -359,7 +397,7 @@ fn add_new_needs_generated_chunk(
     steps: Vec<usize>,
     terrain_seed: PlanetTerrainSeed,
     biospheres: &Registry<Biosphere>,
-) {
+) -> LodKey {
     debug_assert!(
         max_block_range_exclusive.x - min_block_range_inclusive.x == max_block_range_exclusive.y - min_block_range_inclusive.y
             && max_block_range_exclusive.x - min_block_range_inclusive.x == max_block_range_exclusive.z - min_block_range_inclusive.z
@@ -370,7 +408,7 @@ fn add_new_needs_generated_chunk(
     let biosphere = biospheres.from_id(biosphere_id).expect("Missing biosphere ;(");
     let sea_level = biosphere.sea_level_percent();
 
-    lod_chunks.push(NeedsGeneratedChunk {
+    let chunk = NeedsGeneratedChunk {
         biosphere_unlocalized_name: biosphere_id.into(),
         steps,
         generation_params: GenerationParams {
@@ -385,16 +423,29 @@ fn add_new_needs_generated_chunk(
         scale: scale as f32,
         structure_dimensions: structure.block_dimensions().x,
         structure_entity,
-    });
+    };
+    let key = chunk.key();
+    lod_chunks.push(chunk);
+    key
 }
 
 fn flag_for_generation(
     mut commands: Commands,
     mut q_structures: Query<(Entity, &mut LodStuffTodo), (Without<LodBeingGenerated>, With<Planet>)>,
     mut needs_generated_lod_chunks: ResMut<NeedGeneratedLodChunks>,
+    mut progress: ResMut<LodGenerationProgress>,
 ) {
     for (ent, mut lod_request) in q_structures.iter_mut() {
-        for request in std::mem::take(&mut lod_request.chunks) {
+        let chunks = std::mem::take(&mut lod_request.chunks);
+        let wanted: HashSet<LodKey> = chunks.iter().map(|c| c.key()).collect();
+        // Finished chunks this request doesn't use won't be needed again soon.
+        progress.finished.retain(|key, _| key.structure != ent || wanted.contains(key));
+        for request in chunks {
+            // Already generated (`fill_from_finished` uses it), or on its way.
+            let key = request.key();
+            if progress.finished.contains_key(&key) || progress.in_flight.contains(&key) {
+                continue;
+            }
             needs_generated_lod_chunks.0.push(request);
         }
 
@@ -422,6 +473,7 @@ fn send_chunks_to_gpu(
     mut map_slots: ResMut<LodMapSlots>,
     q_maps: Query<&PlanetMap>,
     render_queue: Res<RenderQueue>,
+    mut progress: ResMut<LodGenerationProgress>,
 ) {
     if !currently_generating_chunks.0.is_empty() || generating_blocks.0.is_some() {
         return;
@@ -462,6 +514,7 @@ fn send_chunks_to_gpu(
             todo[chunk_count as usize] = doing.generation_params;
             chunk_count += 1;
 
+            progress.in_flight.insert(doing.key());
             currently_generating_chunks.0.push(doing);
         }
 
@@ -533,7 +586,11 @@ fn read_gpu_data(
     commands.remove_resource::<ChunkGenerationTimer>();
 }
 
-fn poll_generated_blocks(mut generating_blocks: ResMut<GeneratingLodBlocks>, mut q_lod: Query<&mut LodBeingGenerated>) {
+fn poll_generated_blocks(
+    mut generating_blocks: ResMut<GeneratingLodBlocks>,
+    mut q_lod: Query<&mut LodBeingGenerated>,
+    mut progress: ResMut<LodGenerationProgress>,
+) {
     let Some(task) = generating_blocks.0.as_mut() else {
         return;
     };
@@ -543,17 +600,64 @@ fn poll_generated_blocks(mut generating_blocks: ResMut<GeneratingLodBlocks>, mut
     generating_blocks.0 = None;
 
     for chunk in chunks {
-        let Ok(mut lod_being_generated) = q_lod.get_mut(chunk.structure_entity) else {
-            continue;
+        progress.in_flight.remove(&chunk.key);
+        // Chunks the current request doesn't need (it was replaced) are kept for the next one.
+        let unused = match q_lod.get_mut(chunk.structure_entity) {
+            Ok(mut lod_being_generated) => fill_request(&mut lod_being_generated.0, &chunk.steps, chunk.key, chunk.chunk).err(),
+            Err(_) => Some(chunk.chunk),
         };
-        recursively_change(&mut lod_being_generated.0, &chunk.steps, chunk.chunk);
+        if let Some(unused) = unused {
+            progress.finished.insert(chunk.key, unused);
+        }
     }
 }
 
+/// Fills chunks requests wait for with ones already generated.
+fn fill_from_finished(mut q_lod: Query<&mut LodBeingGenerated>, mut progress: ResMut<LodGenerationProgress>) {
+    fn fill(request: &mut LodRequest, finished: &mut HashMap<LodKey, LodChunk>) {
+        match request {
+            LodRequest::Single(key) => {
+                if let Some(chunk) = finished.remove(key) {
+                    *request = LodRequest::Done(*key, Box::new(chunk));
+                }
+            }
+            LodRequest::Multi(children) => children.iter_mut().for_each(|c| fill(c, finished)),
+            _ => {}
+        }
+    }
+    if progress.finished.is_empty() {
+        return;
+    }
+    for mut lod_being_generated in &mut q_lod {
+        fill(&mut lod_being_generated.0, &mut progress.finished);
+    }
+}
+
+/// Moves every generated chunk out of an abandoned `request`, into `finished`.
+fn harvest_finished(request: LodRequest, finished: &mut HashMap<LodKey, LodChunk>) {
+    match request {
+        LodRequest::Done(key, chunk) => {
+            finished.insert(key, *chunk);
+        }
+        LodRequest::Multi(children) => {
+            for child in *children {
+                harvest_finished(child, finished);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Requests the LOD for where the player is, each time they enter another chunk.
+///
+/// If the previous request hasn't finished by then, it's replaced: otherwise every chunk of it
+/// would be generated for where the player was, before any for where they are, and requests fall
+/// further behind the longer the player keeps moving. The replaced request's chunks that are
+/// already generated or on the GPU are reused by the new one (see [`LodGenerationProgress`]).
 fn generate_player_lods(
     mut commands: Commands,
     players: Query<&Location, With<LocalPlayer>>,
-    structures: Query<
+    mut structures: Query<
         (
             Entity,
             &Structure,
@@ -563,10 +667,13 @@ fn generate_player_lods(
             &BiosphereMarker,
             &PlanetTerrainSeed,
             Option<&LastLodRequest>,
+            Option<&mut LodBeingGenerated>,
         ),
-        (Without<LodStuffTodo>, Without<LodBeingGenerated>, With<Planet>),
+        (Without<LodStuffTodo>, With<Planet>),
     >,
     biospheres: Res<Registry<Biosphere>>,
+    mut needs_generated_chunks: ResMut<NeedGeneratedLodChunks>,
+    mut progress: ResMut<LodGenerationProgress>,
 ) {
     let Ok(player_location) = players.single() else {
         return;
@@ -574,9 +681,23 @@ fn generate_player_lods(
 
     let render_distance = 4;
 
-    for (structure_ent, structure, structure_location, g_trans, current_lod, biospehre_marker, terrain_seed, last_request) in
-        structures.iter()
+    for (
+        structure_ent,
+        structure,
+        structure_location,
+        g_trans,
+        current_lod,
+        biospehre_marker,
+        terrain_seed,
+        last_request,
+        mut being_generated,
+    ) in structures.iter_mut()
     {
+        // A finished request is about to be applied; replacing it would waste it.
+        if being_generated.as_ref().is_some_and(|b| !is_still_working(&b.0)) {
+            continue;
+        }
+
         let Structure::Dynamic(ds) = structure else {
             panic!("Planet was a non-dynamic!!!");
         };
@@ -625,6 +746,14 @@ fn generate_player_lods(
         // Remove lock on lod
         drop(lod);
         commands.entity(structure_ent).insert(LastLodRequest(rel_coords));
+
+        if let Some(being_generated) = being_generated.as_mut() {
+            // Replace the old request. Nothing of it reached the LOD, so the new one is planned
+            // against the same LOD and covers everything it still needs.
+            harvest_finished(std::mem::take(&mut being_generated.0), &mut progress.finished);
+            needs_generated_chunks.0.retain(|c| c.structure_entity != structure_ent);
+            commands.entity(structure_ent).remove::<LodBeingGenerated>();
+        }
 
         // Same lod, don't generate
         if matches!(request, LodRequest::Same) {
@@ -774,6 +903,7 @@ fn generate_chunk_from_gpu_data(
 
     GeneratedLodChunk {
         structure_entity: needs_generated_chunk.structure_entity,
+        key: needs_generated_chunk.key(),
         steps: needs_generated_chunk.steps,
         chunk,
     }
@@ -781,15 +911,15 @@ fn generate_chunk_from_gpu_data(
 
 fn is_still_working(lod_requst: &LodRequest) -> bool {
     match lod_requst {
-        LodRequest::Same | LodRequest::Empty | LodRequest::Done(_) => false,
-        LodRequest::Single => true,
+        LodRequest::Same | LodRequest::Empty | LodRequest::Done(..) => false,
+        LodRequest::Single(_) => true,
         LodRequest::Multi(c) => c.iter().any(is_still_working),
     }
 }
 
 fn propagate_changes(lod_requst: LodRequest, lod: &mut Lod) {
     match lod_requst {
-        LodRequest::Single => panic!("Invalid state! LOD changes should always have differing `Single` locations"),
+        LodRequest::Single(_) => panic!("Invalid state! LOD changes should always have differing `Single` locations"),
         LodRequest::Multi(c) => {
             if !matches!(lod, Lod::Children(_)) {
                 const NONE_LOD: Lod = Lod::None;
@@ -804,7 +934,7 @@ fn propagate_changes(lod_requst: LodRequest, lod: &mut Lod) {
                 propagate_changes(lod_req, &mut children[i])
             }
         }
-        LodRequest::Done(lod_chunk) => *lod = Lod::Single(lod_chunk, true),
+        LodRequest::Done(_, lod_chunk) => *lod = Lod::Single(lod_chunk, true),
         LodRequest::Empty => *lod = Lod::None,
         LodRequest::Same => {}
     }
@@ -830,17 +960,19 @@ fn on_change_being_generated(mut commands: Commands, mut q_changed: Query<(Entit
     }
 }
 
-fn recursively_change(lod_requst: &mut LodRequest, steps: &[usize], chunk: LodChunk) {
-    if steps.is_empty() {
-        if let LodRequest::Single = lod_requst {
-            *lod_requst = LodRequest::Done(Box::new(chunk));
-        } else {
-            panic!("Invalid state.");
+/// Puts `chunk` in `request` at `steps`, if that's where the request waits for the chunk `key`.
+/// Otherwise (the request was replaced by one that doesn't need it there), gives it back.
+fn fill_request(request: &mut LodRequest, steps: &[usize], key: LodKey, chunk: LodChunk) -> Result<(), LodChunk> {
+    match steps.split_first() {
+        None if matches!(request, LodRequest::Single(k) if *k == key) => {
+            *request = LodRequest::Done(key, Box::new(chunk));
+            Ok(())
         }
-    } else if let LodRequest::Multi(children) = lod_requst {
-        recursively_change(&mut children[steps[0]], &steps[1..], chunk);
-    } else {
-        panic!("Invalid state.");
+        Some((first, rest)) => match request {
+            LodRequest::Multi(children) => fill_request(&mut children[*first], rest, key, chunk),
+            _ => Err(chunk),
+        },
+        None => Err(chunk),
     }
 }
 
@@ -915,6 +1047,7 @@ fn reset_lod_generation(mut commands: Commands) {
     commands.remove_resource::<ChunkGenerationTimer>();
     commands.insert_resource(GeneratingLodBlocks::default());
     commands.insert_resource(NeedGeneratedLodChunks::default());
+    commands.insert_resource(LodGenerationProgress::default());
     commands.insert_resource(GeneratingLodChunks::default());
 }
 
@@ -929,6 +1062,7 @@ pub(super) fn register(app: &mut App) {
                 send_chunks_to_gpu,
                 read_gpu_data.run_if(resource_exists::<ChunkGenerationTimer>),
                 poll_generated_blocks,
+                fill_from_finished,
                 on_change_being_generated,
             )
                 .run_if(resource_exists::<AppComputeWorker<BiosphereShaderWorker>>)
@@ -940,6 +1074,7 @@ pub(super) fn register(app: &mut App) {
     )
     .init_resource::<GeneratingLodBlocks>()
     .init_resource::<NeedGeneratedLodChunks>()
+    .init_resource::<LodGenerationProgress>()
     .init_resource::<GeneratingLodChunks>()
     .init_resource::<LodMapSlots>()
     .add_systems(OnExit(GameState::Playing), reset_lod_generation);
@@ -950,6 +1085,61 @@ mod tests {
     use super::*;
     use cosmos_core::structure::{dynamic_structure::DynamicStructure, planet::generation::block_layers::BlockLayers};
 
+    fn test_key(n: u32) -> LodKey {
+        LodKey {
+            structure: Entity::PLACEHOLDER,
+            corner: [n, 0, 0],
+            scale: 1.0f32.to_bits(),
+        }
+    }
+
+    #[test]
+    fn chunks_only_fill_the_request_slot_waiting_for_them() {
+        let mut request = LodRequest::Multi(Box::new(std::array::from_fn(|i| LodRequest::Single(test_key(i as u32)))));
+        // Right slot, wrong chunk: given back.
+        assert!(fill_request(&mut request, &[2], test_key(5), LodChunk::default()).is_err());
+        // A slot that doesn't exist in this request: given back.
+        assert!(fill_request(&mut request, &[2, 1], test_key(2), LodChunk::default()).is_err());
+        assert!(fill_request(&mut request, &[2], test_key(2), LodChunk::default()).is_ok());
+        let LodRequest::Multi(children) = &request else { unreachable!() };
+        assert!(matches!(children[2], LodRequest::Done(k, _) if k == test_key(2)));
+        assert!(is_still_working(&request));
+    }
+
+    #[test]
+    fn a_replaced_requests_chunks_fill_the_next_one() {
+        let mut app = App::new();
+        app.init_resource::<LodGenerationProgress>().add_systems(Update, fill_from_finished);
+
+        // The old request had generated chunk 1 when it was replaced.
+        let mut finished = HashMap::default();
+        let old = LodRequest::Multi(Box::new(std::array::from_fn(|i| {
+            if i == 1 {
+                LodRequest::Done(test_key(1), Box::default())
+            } else {
+                LodRequest::Single(test_key(i as u32))
+            }
+        })));
+        harvest_finished(old, &mut finished);
+        assert_eq!(finished.len(), 1);
+        app.world_mut().resource_mut::<LodGenerationProgress>().finished = finished;
+
+        // The new request needs chunk 1 somewhere else in its tree.
+        let new = LodRequest::Multi(Box::new(std::array::from_fn(|i| {
+            if i == 6 {
+                LodRequest::Single(test_key(1))
+            } else {
+                LodRequest::Same
+            }
+        })));
+        let planet = app.world_mut().spawn(LodBeingGenerated(new)).id();
+        app.update();
+
+        let request = &app.world().get::<LodBeingGenerated>(planet).unwrap().0;
+        assert!(!is_still_working(request), "the reused chunk completes the request");
+        assert!(app.world().resource::<LodGenerationProgress>().finished.is_empty());
+    }
+
     #[test]
     fn completed_generation_retries_after_meshing_releases_the_lod() {
         let mut app = App::new();
@@ -957,7 +1147,7 @@ mod tests {
         let lod = Arc::new(Mutex::new(Lod::None));
         let entity = app
             .world_mut()
-            .spawn((LodComponent(lod.clone()), LodBeingGenerated(LodRequest::Done(Box::default()))))
+            .spawn((LodComponent(lod.clone()), LodBeingGenerated(LodRequest::Done(test_key(0), Box::default()))))
             .id();
 
         let guard = lod.lock().unwrap();
@@ -966,7 +1156,7 @@ mod tests {
         app.update();
         assert!(matches!(
             app.world().get::<LodBeingGenerated>(entity).unwrap().0,
-            LodRequest::Done(_)
+            LodRequest::Done(..)
         ));
         assert!(matches!(*guard, Lod::None));
         drop(guard);
@@ -981,7 +1171,10 @@ mod tests {
         let mut app = App::new();
         let mut biospheres = Registry::new("cosmos:biosphere");
         biospheres.register(Biosphere::new("test:planet", 0.5, None));
-        app.insert_resource(biospheres).add_systems(Update, generate_player_lods);
+        app.insert_resource(biospheres)
+            .init_resource::<NeedGeneratedLodChunks>()
+            .init_resource::<LodGenerationProgress>()
+            .add_systems(Update, generate_player_lods);
         app.world_mut().spawn((LocalPlayer, Location::ZERO));
         let lod = Arc::new(Mutex::new(Lod::None));
         let planet = app
@@ -1006,6 +1199,55 @@ mod tests {
         app.update();
         assert!(app.world().get::<LastLodRequest>(planet).is_some());
         assert_eq!(app.world().get::<LodStuffTodo>(planet).unwrap().chunks.len(), 8);
+    }
+
+    #[test]
+    fn moving_on_replaces_an_unfinished_request() {
+        let mut app = App::new();
+        let mut biospheres = Registry::new("cosmos:biosphere");
+        biospheres.register(Biosphere::new("test:planet", 0.5, None));
+        app.insert_resource(biospheres)
+            .init_resource::<NeedGeneratedLodChunks>()
+            .init_resource::<LodGenerationProgress>()
+            .add_systems(Update, generate_player_lods);
+        app.world_mut().spawn((LocalPlayer, Location::ZERO));
+        let planet = app
+            .world_mut()
+            .spawn((
+                Planet::new(300.0),
+                Structure::Dynamic(DynamicStructure::new(2)),
+                Location::ZERO,
+                GlobalTransform::IDENTITY,
+                LodComponent(Arc::new(Mutex::new(Lod::None))),
+                BiosphereMarker::new("test:planet"),
+                PlanetTerrainSeed::new(42),
+                // Requested from somewhere else, with one chunk generated and one still waiting.
+                LastLodRequest(UnboundChunkCoordinate::new(99, 99, 99)),
+                LodBeingGenerated(LodRequest::Multi(Box::new(std::array::from_fn(|i| match i {
+                    0 => LodRequest::Done(test_key(0), Box::default()),
+                    1 => LodRequest::Single(test_key(1)),
+                    _ => LodRequest::Same,
+                })))),
+            ))
+            .id();
+        // A queued chunk of the old request.
+        let queued = NeedsGeneratedChunk {
+            steps: vec![1],
+            scale: 1.0,
+            structure_entity: planet,
+            structure_dimensions: 64,
+            generation_params: GenerationParams::default(),
+            biosphere_unlocalized_name: "test:planet".into(),
+        };
+        app.world_mut().resource_mut::<NeedGeneratedLodChunks>().0.push(queued);
+
+        app.update();
+
+        assert!(app.world().get::<LodBeingGenerated>(planet).is_none());
+        assert_eq!(app.world().get::<LodStuffTodo>(planet).unwrap().chunks.len(), 8);
+        assert!(app.world().resource::<NeedGeneratedLodChunks>().0.is_empty());
+        // The generated chunk is kept for reuse.
+        assert!(app.world().resource::<LodGenerationProgress>().finished.contains_key(&test_key(0)));
     }
 
     #[test]
