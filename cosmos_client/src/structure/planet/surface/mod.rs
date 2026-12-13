@@ -371,6 +371,23 @@ struct BlockMeshing<'a> {
     lod_material: &'a MaterialDefinition,
 }
 
+/// How far (in cells) patches of cube face `face` are nudged along (-1, -1, -1); see
+/// [`face_nudge`].
+fn face_nudge_cells(face: u8) -> f32 {
+    // Distinct odd numbers: times power-of-two cell sizes, no two faces' nudges are ever equal.
+    0.002 * (2 * face as u32 + 1) as f32
+}
+
+/// The tiny offset patches of cube face `face` with cells `cell` blocks wide are drawn at.
+///
+/// Near a cube edge, both faces draw columns, and where their cubes line up they draw the same
+/// face twice: with different textures and orientations, they flicker. Nudging each face's patches
+/// by a different amount keeps one of them in front. The offset has every axis, so faces pointing
+/// any way are separated.
+fn face_nudge(face: u8, cell: f32) -> Vec3 {
+    Vec3::splat(-face_nudge_cells(face) * cell)
+}
+
 /// Builds `patch`'s faces into one mesh per texture-array dimension, relative to `origin`.
 ///
 /// Each face is drawn like a voxel LOD block face of the same size: the block's face model,
@@ -388,6 +405,7 @@ fn build_patch_meshes<'a>(
     let mut block_info = BlockInfo::default();
     block_info.set_rotation(rotation);
 
+    let nudge = face_nudge(face, patch.cell);
     let mut builders: HashMap<u32, LodMeshBuilder> = HashMap::default();
     for column_face in &patch.faces {
         let Some(block) = block_for(column_face.block) else {
@@ -420,7 +438,7 @@ fn build_patch_meshes<'a>(
 
         builders.entry(image.dimension_index).or_default().add_mesh_information(
             &mesh_info,
-            column_face.center - origin,
+            column_face.center - origin + nudge,
             Rect::new(0.0, 0.0, 1.0, 1.0),
             image.texture_index,
             additional_info,
@@ -827,4 +845,32 @@ pub(super) fn register(app: &mut App) {
                 .run_if(in_state(GameState::Playing)),
         )
         .add_systems(OnExit(GameState::Playing), reset_patch_queue);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn faces_are_never_nudged_the_same_amount() {
+        // Neighboring patches can have different cell sizes (powers of two blocks).
+        let cells = [16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0];
+        for a in 0..6 {
+            for b in 0..6 {
+                if a == b {
+                    continue;
+                }
+                for &cell_a in &cells {
+                    for &cell_b in &cells {
+                        let gap = (face_nudge(a, cell_a) - face_nudge(b, cell_b)).abs();
+                        // Every axis separates them, by at least a small part of the smaller cell.
+                        assert!(
+                            gap.min_element() >= 0.001 * cell_a.min(cell_b),
+                            "faces {a} and {b} with cells {cell_a} and {cell_b}: {gap}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
