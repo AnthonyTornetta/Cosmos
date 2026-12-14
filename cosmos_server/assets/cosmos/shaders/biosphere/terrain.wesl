@@ -60,15 +60,18 @@ const ELEVATION_PER_BLOCK: f32 = 0.04;
 /// How far noise moves the height biomes are picked for up or down on high ground, in blocks.
 const ELEVATION_WIGGLE: f32 = 30.0;
 
+/// Beaches reach this many blocks above the sea (`BEACH_TOP` in `grass_biosphere.rs`).
+const BEACH_HEIGHT: f32 = 4.0;
+
 /// How far noise moves temperature and humidity (0 to 100) up or down, and the size of its
 /// features in blocks, so biome borders aren't smooth curves.
-const CLIMATE_WIGGLE: f32 = 4.0;
-const CLIMATE_WIGGLE_SIZE: f32 = 150.0;
+const CLIMATE_WIGGLE: f32 = 3.0;
+const CLIMATE_WIGGLE_SIZE: f32 = 400.0;
 
 /// Rare biome patches (see `BiomeRange::rare_patch`): each kind is where its own noise field is
 /// above `RARE_PATCH_THRESHOLD`, which happens in blobs a few hundred blocks across, around one per
 /// `RARE_PATCH_SIZE` blocks.
-const RARE_PATCH_SIZE: f32 = 900.0;
+const RARE_PATCH_SIZE: f32 = 1800.0;
 const RARE_PATCH_THRESHOLD: f32 = 0.75;
 /// How many kinds of patches there are (1 to `RARE_PATCH_KINDS`, at most 7).
 const RARE_PATCH_KINDS: u32 = 4u;
@@ -187,7 +190,8 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     // Hills everywhere, stronger in rough regions and on land. Finest octave is about 8 blocks.
     let land = smoothstep(-6.0, 6.0, h);
     let roughness = smoothstep(-0.45, 0.35, fbm(p * (1.0 / 1800.0) + vec3(97.0, 13.0, -340.0), 3));
-    h += HILL_HEIGHT * mix(0.15, 1.0, roughness) * mix(0.3, 1.0, land) * eroded_fbm(p * (1.0 / 300.0), up, 6);
+    let hills = HILL_HEIGHT * mix(0.15, 1.0, roughness) * mix(0.3, 1.0, land) * eroded_fbm(p * (1.0 / 300.0), up, 6);
+    h += hills;
 
     // Crags and ridges on the map's mountains. They scale with `mountain`, which fades smoothly to
     // exactly 0, so they never start with a step.
@@ -242,7 +246,10 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     // shore, so the beaches stay put.
     let q = p * (1.0 / 60.0);
     let ragged = ELEVATION_WIGGLE * smoothstep(60.0, 140.0, h) * noise(q.x - 211.0, q.y + 47.0, q.z + 389.0);
-    let elevation = elevation_for_height(h + ragged);
+    // Biomes follow the land's shape without its small hills, so a hill doesn't poke out of a swamp
+    // or into the next biome up. Right by the shore they follow the ground itself, for beaches.
+    let biome_height = h - hills * smoothstep(BEACH_HEIGHT, BEACH_HEIGHT + 16.0, h);
+    let elevation = elevation_for_height(biome_height + ragged);
     // The climate is smooth across the map's texels, so biome borders would be smooth curves.
     // Noise makes them interlock.
     let c = p * (1.0 / CLIMATE_WIGGLE_SIZE);

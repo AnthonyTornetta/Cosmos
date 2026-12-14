@@ -31,7 +31,8 @@ game's workers do.
   - `--span=2048`: width in blocks
   - `--res=1024`: pixels per side
   - `--contour=16`: blocks between contour lines (0 turns them off)
-  - `--biomes=1`: colors land by the grass biosphere's biome instead of by height
+  - `--biomes=1`: colors land by the grass biosphere's biome instead of by height, and prints how
+    far biomes run along rows of land before changing, and which changes are most common
   - `--patches=1`: like `--biomes=1`, but colors rare biome patches by kind, and prints how much
     of the land each kind covers
   - `--up=surface`: what counts as flat when shading. `surface` shades against the smooth

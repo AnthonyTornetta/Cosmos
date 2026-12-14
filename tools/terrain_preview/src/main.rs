@@ -301,6 +301,38 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
             })
             .collect::<Vec<_>>()
     });
+    if biome_colors.is_some() {
+        // How far biomes run before changing, along rows of land.
+        let index = |n: &SurfaceNode| biomes::grass_index([n.elevation, n.humidity, n.temperature], n.rare_patch as u8);
+        let (mut pairs, mut changes) = (0usize, 0usize);
+        let mut transitions: HashMap<(usize, usize), usize> = HashMap::new();
+        for row in nodes.chunks(res as usize) {
+            for pair in row.windows(2) {
+                if pair.iter().all(|n| n.surface_radius > planet.sea_level) {
+                    pairs += 1;
+                    let (a, b) = (index(&pair[0]), index(&pair[1]));
+                    if a != b {
+                        changes += 1;
+                        *transitions.entry((a.min(b), a.max(b))).or_insert(0usize) += 1;
+                    }
+                }
+            }
+        }
+        let mut common: Vec<_> = transitions.into_iter().collect();
+        common.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        let names = biomes::GRASS_NAMES;
+        let top: Vec<String> = common
+            .iter()
+            .take(6)
+            .map(|((a, b), count)| format!("{}/{} {:.0}%", names[*a], names[*b], 100.0 * *count as f32 / changes.max(1) as f32))
+            .collect();
+        println!("most common changes: {}", top.join(", "));
+        let pixel = span_blocks / res as f32;
+        println!(
+            "biomes run {:.0} blocks on average before changing ({changes} changes in {pairs} steps of {pixel:.1} blocks)",
+            pairs as f32 * pixel / changes.max(1) as f32
+        );
+    }
     let land = nodes.iter().filter(|n| n.surface_radius > planet.sea_level).count().max(1);
     for kind in 1..=7u8 {
         let count = nodes.iter().filter(|n| n.surface_radius > planet.sea_level && n.rare_patch as u8 == kind).count();
