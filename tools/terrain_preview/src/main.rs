@@ -139,7 +139,7 @@ fn main() {
         return;
     }
 
-    let compiled = shaders::compile(&out_dir);
+    let compiled = shaders::compile(&out_dir, Some(args.get::<u32>("species", 0)).filter(|s| *s > 0));
     let planet = Planet::from_args(&args, &compiled.biospheres);
     let map_start = Instant::now();
     let map = planet_map::generate(&planet_map::MapSettings {

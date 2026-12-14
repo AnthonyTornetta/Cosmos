@@ -34,29 +34,52 @@ pub struct Biome {
 }
 
 /// The kinds of trees terrain generation grows. Where they grow and their shapes are decided in
-/// `trees.wesl`; each biome decides which blocks they're made of, or that they don't grow there.
+/// `trees.wesl`; each biome decides which grow there and what blocks they're made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TreeSpecies {
-    /// A short trunk with a round crown. Temperate, wet places.
+    /// A short trunk with a round crown.
     Broadleaf,
-    /// A tall trunk with a tiered cone of leaves. Cold places.
+    /// A tall trunk with a tiered cone of leaves.
     Conifer,
-    /// A short column, no leaves. Hot, dry places.
+    /// A short column, no leaves.
     Cactus,
+    /// A trunk that bends to one side, under a wide, flat crown.
+    Acacia,
+    /// A tall trunk with a broad crown and a smaller tier below it.
+    Jungle,
+    /// A crown held up off the ground by arching roots.
+    Mangrove,
+    /// A curving trunk with drooping fronds.
+    Palm,
+    /// A bare trunk with bare branches, no leaves.
+    Dead,
+    /// A thick stem (trunk) under a domed cap (leaves).
+    GiantMushroom,
+    /// A tall, tilted crystal shard (trunk) with smaller shards around its foot (leaves).
+    Crystal,
 }
 
 impl TreeSpecies {
     /// Number of species.
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 10;
+
+    /// Every species, in the order of their numbers in the shaders.
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Broadleaf,
+        Self::Conifer,
+        Self::Cactus,
+        Self::Acacia,
+        Self::Jungle,
+        Self::Mangrove,
+        Self::Palm,
+        Self::Dead,
+        Self::GiantMushroom,
+        Self::Crystal,
+    ];
 
     /// The species with this number in the shaders (`SPECIES_*` in `trees.wesl`).
     pub fn from_gpu(value: u32) -> Option<Self> {
-        match value {
-            1 => Some(Self::Broadleaf),
-            2 => Some(Self::Conifer),
-            3 => Some(Self::Cactus),
-            _ => None,
-        }
+        Self::ALL.get((value as usize).checked_sub(1)?).copied()
     }
 
     /// The species' number in the shaders (`SPECIES_*` in `trees.wesl`).
@@ -64,16 +87,9 @@ impl TreeSpecies {
         self.index() as u32 + 1
     }
 
-    /// Every species.
-    pub const ALL: [Self; Self::COUNT] = [Self::Broadleaf, Self::Conifer, Self::Cactus];
-
     /// Index into per-species arrays.
     pub fn index(self) -> usize {
-        match self {
-            Self::Broadleaf => 0,
-            Self::Conifer => 1,
-            Self::Cactus => 2,
-        }
+        self as usize
     }
 }
 
@@ -490,6 +506,16 @@ mod tests {
 
     fn biome_at(registry: &BiosphereBiomesRegistry, elevation: f32, humidity: f32, temperature: f32) -> u16 {
         registry.biome_from_index(registry.ideal_biome_index_for(params(elevation, humidity, temperature), 0))
+    }
+
+    #[test]
+    fn species_numbers_round_trip() {
+        for species in TreeSpecies::ALL {
+            assert_eq!(TreeSpecies::from_gpu(species.to_gpu()), Some(species));
+        }
+        assert_eq!(TreeSpecies::from_gpu(0), None);
+        assert_eq!(TreeSpecies::from_gpu(TreeSpecies::COUNT as u32 + 1), None);
+        assert_eq!(TreeSpecies::Crystal.to_gpu(), 10);
     }
 
     #[test]

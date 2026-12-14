@@ -106,7 +106,9 @@ fn compile_module(root: &Path, name: &str) -> String {
     }
 }
 
-pub fn compile(out_dir: &Path) -> CompiledShaders {
+/// `species`, if set, makes every grass biome with trees grow only that species (numbered as in
+/// `trees.wesl`), densely, to look at its shape.
+pub fn compile(out_dir: &Path, species: Option<u32>) -> CompiledShaders {
     let root = out_dir.join("wesl");
     let _ = fs::remove_dir_all(&root);
     let biosphere_root = root.join("cosmos/shaders/biosphere");
@@ -127,7 +129,14 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
         .enumerate()
         .map(|(id, name)| {
             let rules = if name == "grass" {
-                crate::biomes::grass().into_iter().map(|(rule, _)| rule).collect()
+                let mut rules: Vec<_> = crate::biomes::grass().into_iter().map(|(rule, _)| rule).collect();
+                if let Some(species) = species {
+                    for rule in rules.iter_mut().filter(|r| r.tree_density > 0.0) {
+                        rule.trees = vec![(species, 1.0)];
+                        rule.tree_density = 0.9;
+                    }
+                }
+                rules
             } else {
                 vec![]
             };

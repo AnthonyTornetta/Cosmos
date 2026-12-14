@@ -76,6 +76,8 @@ near cube edges and corners.
 - `--seed=1`: seed for both the planet terrain and the noise permutation table
 - `--sea-level-percent=0.75`
 - `--out=<dir>`
+- `--species=N`: every grass biome with trees grows only species N (numbered as in `trees.wesl`),
+  densely, to look at its shape with `slice` or `top`
 
 ## Keep in sync with the game
 

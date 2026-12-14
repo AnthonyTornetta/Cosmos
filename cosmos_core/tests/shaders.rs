@@ -125,6 +125,7 @@ switch param.biosphere_id.x {{
 "#
                     ),
                 );
+                source = source.replace("// generate_biome_rules", &biome_rules_wgsl());
             }
             let shader = Shader::from_wesl(source, name.clone());
             let h = assets.add(shader.clone());
@@ -241,4 +242,29 @@ switch param.biosphere_id.x {{
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Biome rules for the three biospheres, like `shader_assembler.rs` writes: a common biome with
+/// trees and a rare one, so every part of the generated WGSL is compiled.
+fn biome_rules_wgsl() -> String {
+    use cosmos_core::structure::planet::generation::biome_rules::{BiomeRule, biospheres_wgsl};
+
+    let any = [0.0, 101.0];
+    let rules = vec![
+        BiomeRule {
+            ideal: [50.0, 50.0, 50.0],
+            range: [any; 3],
+            rare_patch: 0,
+            tree_density: 0.5,
+            trees: vec![(1, 2.0), (2, 1.0)],
+        },
+        BiomeRule {
+            ideal: [60.0, 50.0, 50.0],
+            range: [[55.0, 101.0], any, any],
+            rare_patch: 3,
+            tree_density: 0.3,
+            trees: vec![(9, 1.0)],
+        },
+    ];
+    biospheres_wgsl(&[(0, rules.clone()), (1, rules.clone()), (2, vec![])])
 }

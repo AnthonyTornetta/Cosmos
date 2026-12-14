@@ -52,6 +52,13 @@ const SPECIES_NONE: u32 = 0u;
 const SPECIES_BROADLEAF: u32 = 1u;
 const SPECIES_CONIFER: u32 = 2u;
 const SPECIES_CACTUS: u32 = 3u;
+const SPECIES_ACACIA: u32 = 4u;
+const SPECIES_JUNGLE: u32 = 5u;
+const SPECIES_MANGROVE: u32 = 6u;
+const SPECIES_PALM: u32 = 7u;
+const SPECIES_DEAD: u32 = 8u;
+const SPECIES_GIANT_MUSHROOM: u32 = 9u;
+const SPECIES_CRYSTAL: u32 = 10u;
 
 const PART_NONE: u32 = 0u;
 const PART_TRUNK: u32 = 1u;
@@ -64,11 +71,42 @@ const TREE_MAX_SLOPE: f32 = 0.4;
 /// How much of the ground trees of `species` cover where a cell's chance of a tree is `density`,
 /// 0 to 1. Distant terrain shows this much of it as canopy.
 fn canopy_cover(species: u32, density: f32) -> f32 {
-    if species == SPECIES_NONE || species == SPECIES_CACTUS {
-        return 0.0;
+    // How much of its cell a tree's crown covers.
+    var crown = 0.6;
+    switch species {
+        case SPECIES_NONE, SPECIES_CACTUS, SPECIES_DEAD: {
+            crown = 0.0;
+        }
+        case SPECIES_JUNGLE: {
+            crown = 0.8;
+        }
+        case SPECIES_ACACIA: {
+            crown = 0.5;
+        }
+        case SPECIES_PALM, SPECIES_CRYSTAL: {
+            crown = 0.25;
+        }
+        default: {}
     }
-    // A crown covers a bit over half of its cell.
-    return 0.6 * density;
+    return crown * density;
+}
+
+/// Distance from `p` to the segment from `a` to `b`, and how far along it the closest point is (0 to 1).
+fn segment_distance(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> vec2<f32> {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    return vec2(length(p - (a + ab * t)), t);
+}
+
+/// Whether `p` is within `radius` of the segment from `a` to `b`.
+fn near_segment(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, radius: f32) -> bool {
+    return segment_distance(p, a, b).x < radius;
+}
+
+/// A sideways unit direction, picked by random number `k` of a tree.
+fn tree_direction(hash: u32, k: u32) -> vec2<f32> {
+    let angle = tree_random(hash, k) * 6.2831853;
+    return vec2(cos(angle), sin(angle));
 }
 
 /// A random number in [0, 1) for a tree, one per `k`.
@@ -107,6 +145,7 @@ fn tree_part_at(species: u32, hash: u32, offset: vec2<f32>, height: f32, scale: 
     let trunk_half_width = 0.5;
     let grow = 0.35 * (scale - 1.0);
     let in_trunk_column = abs(offset.x) < trunk_half_width && abs(offset.y) < trunk_half_width;
+    let p = vec3(offset, height);
     // Trunks start under the ground, so they never float above a block's worth of rounding.
     let base = -2.0;
 
@@ -152,6 +191,125 @@ fn tree_part_at(species: u32, hash: u32, offset: vec2<f32>, height: f32, scale: 
             let trunk = 2.0 + floor(tree_random(hash, 3u) * 3.0);
             if in_trunk_column && height >= base && height < trunk {
                 return PART_TRUNK;
+            }
+        }
+        case SPECIES_ACACIA: {
+            // A trunk that bends to one side, under a wide, flat crown.
+            let trunk = 5.0 + floor(tree_random(hash, 3u) * 3.0);
+            let lean = tree_direction(hash, 5u) * (1.0 + 0.5 * tree_random(hash, 6u));
+            let knee = vec3(0.0, 0.0, 2.0);
+            let top = vec3(lean, trunk);
+            if near_segment(p, vec3(0.0, 0.0, base), knee, 0.55) || near_segment(p, knee, top, 0.7) {
+                return PART_TRUNK;
+            }
+            let radius = 3.2 + 0.6 * tree_random(hash, 4u) + grow;
+            let d = vec3(offset - lean, (height - trunk - 0.7) * 3.0);
+            if dot(d, d) < radius * radius {
+                return PART_LEAVES;
+            }
+        }
+        case SPECIES_JUNGLE: {
+            // Tall, with a broad crown on top and a smaller tier a few blocks down.
+            let trunk = 10.0 + floor(tree_random(hash, 3u) * 6.0);
+            if in_trunk_column && height >= base && height < trunk + 1.0 {
+                return PART_TRUNK;
+            }
+            let radius = 3.6 + 1.0 * tree_random(hash, 4u) + grow;
+            let crown = vec3(offset, (height - trunk - 1.0) * 1.7);
+            if dot(crown, crown) < radius * radius {
+                return PART_LEAVES;
+            }
+            let tier_radius = 0.6 * radius;
+            let tier = vec3(offset, (height - trunk + 4.0) * 2.0);
+            if dot(tier, tier) < tier_radius * tier_radius {
+                return PART_LEAVES;
+            }
+        }
+        case SPECIES_MANGROVE: {
+            // A crown on a short trunk, held up off the ground by arching roots.
+            let trunk = 5.0 + floor(tree_random(hash, 3u) * 2.0);
+            let hub = vec3(0.0, 0.0, 3.0);
+            if in_trunk_column && height >= hub.z && height < trunk + 1.0 {
+                return PART_TRUNK;
+            }
+            let first = tree_random(hash, 5u) * 1.5707963;
+            for (var k = 0u; k < 4u; k++) {
+                let angle = first + f32(k) * 1.5707963;
+                let foot = vec3(vec2(cos(angle), sin(angle)) * 2.6, -1.0);
+                if near_segment(p, foot, hub, 0.6) {
+                    return PART_TRUNK;
+                }
+            }
+            let radius = 3.0 + 0.8 * tree_random(hash, 4u) + grow;
+            let crown = vec3(offset, (height - trunk - 0.5) * 1.4);
+            if dot(crown, crown) < radius * radius {
+                return PART_LEAVES;
+            }
+        }
+        case SPECIES_PALM: {
+            // A trunk curving away from upright, with drooping fronds from its top.
+            let trunk = 6.0 + floor(tree_random(hash, 3u) * 4.0);
+            let lean = tree_direction(hash, 5u) * (1.2 + 0.8 * tree_random(hash, 6u));
+            let along = clamp(height / trunk, 0.0, 1.0);
+            if height >= base && height < trunk + 0.5 && length(offset - lean * along * along) < 0.6 {
+                return PART_TRUNK;
+            }
+            let top = vec3(lean, trunk + 0.5);
+            let frond_radius = 0.6 + 0.5 * grow;
+            if dot(p - top, p - top) < (1.1 + grow) * (1.1 + grow) {
+                return PART_LEAVES;
+            }
+            let first = tree_random(hash, 4u) * 6.2831853;
+            for (var k = 0u; k < 5u; k++) {
+                let angle = first + f32(k) * 1.2566371;
+                let tip = top + vec3(vec2(cos(angle), sin(angle)) * 2.6, -1.6);
+                let middle = top + vec3(vec2(cos(angle), sin(angle)) * 1.4, 0.2);
+                if near_segment(p, top, middle, frond_radius) || near_segment(p, middle, tip, frond_radius) {
+                    return PART_LEAVES;
+                }
+            }
+        }
+        case SPECIES_DEAD: {
+            // A bare trunk with a few bare branches.
+            let trunk = 3.0 + floor(tree_random(hash, 3u) * 4.0);
+            if in_trunk_column && height >= base && height < trunk {
+                return PART_TRUNK;
+            }
+            for (var k = 0u; k < 3u; k++) {
+                let start = vec3(0.0, 0.0, trunk * (0.45 + 0.15 * f32(k)));
+                let end = start + vec3(tree_direction(hash, 10u + k) * 2.0, 1.5 + tree_random(hash, 20u + k));
+                if near_segment(p, start, end, 0.6) {
+                    return PART_TRUNK;
+                }
+            }
+        }
+        case SPECIES_GIANT_MUSHROOM: {
+            // A thick stem under a wide dome of a cap.
+            let stem = 5.0 + floor(tree_random(hash, 3u) * 5.0);
+            if height >= base && height < stem && length(offset) < 0.9 {
+                return PART_TRUNK;
+            }
+            let radius = 3.0 + 1.4 * tree_random(hash, 4u) + grow;
+            let up = height - stem;
+            let cap = vec3(offset, up / 0.85);
+            if up >= -0.5 && dot(cap, cap) < radius * radius {
+                return PART_LEAVES;
+            }
+        }
+        case SPECIES_CRYSTAL: {
+            // A tall, tilted shard of crystal, with smaller glowing shards around its foot.
+            let tall = 6.0 + floor(tree_random(hash, 3u) * 6.0);
+            let tip = vec3(tree_direction(hash, 5u) * 1.2, tall);
+            let main = segment_distance(p, vec3(0.0, 0.0, base), tip);
+            if main.x < 1.3 * (1.0 - main.y) + 0.3 {
+                return PART_TRUNK;
+            }
+            for (var k = 0u; k < 3u; k++) {
+                let side = tree_direction(hash, 10u + k);
+                let shard = segment_distance(p, vec3(side * 1.2, base), vec3(side * 3.2, tall * (0.3 + 0.1 * f32(k))));
+                if shard.x < 0.8 * (1.0 - shard.y) + 0.25 + 0.5 * grow {
+                    return PART_LEAVES;
+                }
             }
         }
         default: {}
