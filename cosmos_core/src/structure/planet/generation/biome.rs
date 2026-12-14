@@ -1,8 +1,8 @@
 //! This dictates which blocks should be placed on the generated terrain
 
-use std::hash::Hash;
+use std::{hash::Hash, ops::Range};
 
-use bevy::{app::App, math::Vec3};
+use bevy::{app::App, log::warn, math::Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -161,8 +161,9 @@ pub struct BiosphereBiomesRegistry {
 
     /// All the registered biomes
     biomes: Vec<u16>,
-    /// Only used before `construct_lookup_table` method is called, used to store the biomes + their [`BiomeParameters`] before all the possibilities are computed.
-    todo_biomes: Vec<(Vec3, usize)>,
+    /// Only used before `construct_lookup_table` method is called, used to store the biomes + their
+    /// [`BiomeParameters`] and [`BiomeRange`] before all the possibilities are computed.
+    todo_biomes: Vec<(Vec3, BiomeRange, usize)>,
 }
 
 impl Identifiable for BiosphereBiomesRegistry {
@@ -192,6 +193,58 @@ pub struct BiomeParameters {
     pub ideal_humidity: f32,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Where a biome can generate: it's only picked for parameters inside every one of these ranges.
+///
+/// Among the biomes whose ranges contain some parameters, the one with the nearest
+/// [`BiomeParameters`] is picked.
+pub struct BiomeRange {
+    /// Elevations (0 to 100, 50 is sea level) this biome can generate at.
+    pub elevation: Range<f32>,
+    /// Humidities (0 to 100) this biome can generate at.
+    pub humidity: Range<f32>,
+    /// Temperatures (0 to 100) this biome can generate at.
+    pub temperature: Range<f32>,
+}
+
+impl BiomeRange {
+    /// Every possible parameter.
+    pub const ANY: Self = Self {
+        elevation: 0.0..101.0,
+        humidity: 0.0..101.0,
+        temperature: 0.0..101.0,
+    };
+
+    /// Limits the elevations (0 to 100, 50 is sea level) this biome can generate at.
+    pub fn elevation(mut self, range: Range<f32>) -> Self {
+        self.elevation = range;
+        self
+    }
+
+    /// Limits the humidities (0 to 100) this biome can generate at.
+    pub fn humidity(mut self, range: Range<f32>) -> Self {
+        self.humidity = range;
+        self
+    }
+
+    /// Limits the temperatures (0 to 100) this biome can generate at.
+    pub fn temperature(mut self, range: Range<f32>) -> Self {
+        self.temperature = range;
+        self
+    }
+
+    /// Whether `params` ((elevation, humidity, temperature)) are inside this range.
+    fn contains(&self, params: Vec3) -> bool {
+        self.elevation.contains(&params.x) && self.humidity.contains(&params.y) && self.temperature.contains(&params.z)
+    }
+}
+
+impl Default for BiomeRange {
+    fn default() -> Self {
+        Self::ANY
+    }
+}
+
 impl BiosphereBiomesRegistry {
     /// Creates an empty biosphere-biome registry.
     pub fn new(biosphere_unlocalized_name: impl Into<String>) -> Self {
@@ -207,22 +260,26 @@ impl BiosphereBiomesRegistry {
     /// This only has to be called on the server
     ///
     /// The BiosphereBiomesRegistry will not reutrn proper biomes until this is called.
+    ///
+    /// Parameters outside every biome's [`BiomeRange`] get the biome with the nearest ideal parameters.
     pub fn construct_lookup_table(&mut self) {
+        let mut uncovered = 0;
         for here_elevation in 0..LOOKUP_TABLE_PRECISION {
             for here_humidity in 0..LOOKUP_TABLE_PRECISION {
                 for here_temperature in 0..LOOKUP_TABLE_PRECISION {
-                    let mut best_biome: Option<(f32, usize)> = None;
-
                     let pos = Vec3::new(here_elevation as f32, here_humidity as f32, here_temperature as f32);
+                    let nearest = |in_range_only: bool| {
+                        self.todo_biomes
+                            .iter()
+                            .filter(|(_, range, _)| !in_range_only || range.contains(pos))
+                            .map(|(params, _, idx)| (pos.distance_squared(*params), *idx))
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                    };
 
-                    for &(params, idx) in self.todo_biomes.iter() {
-                        let dist = pos.distance_squared(params);
-
-                        if best_biome.map(|best_b| dist < best_b.0).unwrap_or(true) {
-                            best_biome = Some((dist, idx));
-                        }
-                    }
-
+                    let best_biome = nearest(true).or_else(|| {
+                        uncovered += 1;
+                        nearest(false)
+                    });
                     let Some(best_biome) = best_biome else {
                         panic!("Biome registry has no biomes - every biosphere must have at least one biome attached!");
                     };
@@ -237,14 +294,23 @@ impl BiosphereBiomesRegistry {
                 }
             }
         }
+
+        if uncovered > 0 {
+            warn!(
+                "{uncovered} biome parameter combinations of {} are outside every biome's range; they use the nearest biome instead.",
+                self.unlocalized_name
+            );
+        }
     }
 
-    /// Links a biome with this biosphere. Make sure this is only done before `GameState::PostLoading` ends, otherwise this will have no effect.
-    pub fn register(&mut self, biome: &Biome, params: BiomeParameters) {
+    /// Links a biome with this biosphere: it generates within `range`, where its `params` are the
+    /// nearest. Make sure this is only done before `GameState::PostLoading` ends, otherwise this will have no effect.
+    pub fn register(&mut self, biome: &Biome, params: BiomeParameters, range: BiomeRange) {
         let idx = self.biomes.len();
         self.biomes.push(biome.id());
         self.todo_biomes.push((
             Vec3::new(params.ideal_elevation, params.ideal_humidity, params.ideal_temperature),
+            range,
             idx,
         ));
     }
@@ -303,4 +369,64 @@ pub(super) fn register(app: &mut App) {
     sync_registry::<Biome>(app);
     create_registry::<BiosphereBiomesRegistry>(app, "cosmos:biosphere_biomes");
     sync_registry::<BiosphereBiomesRegistry>(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn biome(id: u16) -> Biome {
+        let mut biome = Biome::new(format!("test:{id}"), BlockLayers::default());
+        biome.set_numeric_id(id);
+        biome
+    }
+
+    fn params(elevation: f32, humidity: f32, temperature: f32) -> BiomeParameters {
+        BiomeParameters {
+            ideal_elevation: elevation,
+            ideal_humidity: humidity,
+            ideal_temperature: temperature,
+        }
+    }
+
+    fn biome_at(registry: &BiosphereBiomesRegistry, elevation: f32, humidity: f32, temperature: f32) -> u16 {
+        registry.biome_from_index(registry.ideal_biome_index_for(params(elevation, humidity, temperature)))
+    }
+
+    #[test]
+    fn biomes_never_generate_outside_their_range() {
+        let mut registry = BiosphereBiomesRegistry::new("test:biosphere");
+        registry.register(&biome(0), params(50.0, 50.0, 50.0), BiomeRange::ANY.elevation(0.0..60.0));
+        registry.register(&biome(1), params(60.0, 50.0, 10.0), BiomeRange::ANY.elevation(60.0..101.0));
+        registry.construct_lookup_table();
+
+        // A cold lowland is nearest biome 1's ideal, but outside its range.
+        assert_eq!(biome_at(&registry, 50.0, 50.0, 10.0), 0);
+        // High ground is nearest biome 0's ideal, but outside its range.
+        assert_eq!(biome_at(&registry, 60.0, 50.0, 50.0), 1);
+        assert_eq!(biome_at(&registry, 59.0, 50.0, 10.0), 0);
+    }
+
+    #[test]
+    fn overlapping_ranges_split_by_nearest_ideal() {
+        let mut registry = BiosphereBiomesRegistry::new("test:biosphere");
+        registry.register(&biome(0), params(70.0, 50.0, 60.0), BiomeRange::ANY);
+        registry.register(&biome(1), params(70.0, 50.0, 0.0), BiomeRange::ANY.temperature(0.0..50.0));
+        registry.construct_lookup_table();
+
+        assert_eq!(biome_at(&registry, 70.0, 50.0, 29.0), 1);
+        assert_eq!(biome_at(&registry, 70.0, 50.0, 31.0), 0);
+        assert_eq!(biome_at(&registry, 70.0, 50.0, 80.0), 0);
+    }
+
+    #[test]
+    fn gaps_between_ranges_use_the_nearest_biome() {
+        let mut registry = BiosphereBiomesRegistry::new("test:biosphere");
+        registry.register(&biome(0), params(20.0, 50.0, 50.0), BiomeRange::ANY.elevation(0.0..40.0));
+        registry.register(&biome(1), params(80.0, 50.0, 50.0), BiomeRange::ANY.elevation(60.0..101.0));
+        registry.construct_lookup_table();
+
+        assert_eq!(biome_at(&registry, 45.0, 50.0, 50.0), 0);
+        assert_eq!(biome_at(&registry, 55.0, 50.0, 50.0), 1);
+    }
 }

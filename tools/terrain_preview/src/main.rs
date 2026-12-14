@@ -133,7 +133,8 @@ fn main() {
         let sea_level = (percent * ((chunks * CHUNK) / 2) as f32).floor();
         let seed = args.get("seed", 1u64);
         println!("planet {chunks} chunks | sea level {sea_level} | seed {seed}");
-        map::map_command(seed, sea_level, args.get("width", 1600), &out_dir, &format!("{chunks}c_seed{seed}"));
+        let max_height = ((chunks * CHUNK) / 2) as f32 - sea_level;
+        map::map_command(seed, sea_level, max_height, args.get("width", 1600), &out_dir, &format!("{chunks}c_seed{seed}"));
         return;
     }
 
@@ -143,6 +144,7 @@ fn main() {
     let map = planet_map::generate(&planet_map::MapSettings {
         seed: planet.seed,
         sea_level: planet.sea_level,
+        max_height: planet.half_blocks() - planet.sea_level,
     });
     println!("planet map generated in {:.2}s", map_start.elapsed().as_secs_f32());
     let gpu = Gpu::new(&compiled, args.get("seed", 1u64), &map);
@@ -285,6 +287,12 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     let water: Vec<f32> = nodes.iter().map(|n| n.water_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
     print_steps(&heights, &water, res as usize, span_blocks);
+    let biome_colors = (args.get("biomes", 0) != 0).then(|| {
+        nodes
+            .iter()
+            .map(|n| map::grass_biome_color([n.elevation, n.humidity, n.temperature]))
+            .collect::<Vec<_>>()
+    });
     let image = render::patch(
         &heights,
         &water,
@@ -295,12 +303,14 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         planet.sea_level,
         args.get("contour", 16.0),
         render::Up::parse(&args.str("up", "surface")),
+        biome_colors.as_deref(),
     );
     let path = out_dir.join(format!(
-        "{}_patch_face{}_u{cu}_v{cv}_{}blocks.png",
+        "{}_patch_face{}_u{cu}_v{cv}_{}blocks{}.png",
         planet.name(),
         args.str("face", "+y").replace('+', "p").replace('-', "n"),
-        span_blocks
+        span_blocks,
+        if biome_colors.is_some() { "_biomes" } else { "" }
     ));
     image.save(&path);
     println!("Wrote {}", path.display());

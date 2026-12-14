@@ -13,6 +13,8 @@ const SHELF_DEPTH: f32 = 20.0;
 const ABYSS_DEPTH: f32 = 200.0;
 /// Height of the tallest mountain belts before erosion.
 pub const MOUNTAIN_HEIGHT: f32 = 330.0;
+/// How much taller than the rest the rare massifs make a mountain belt (1 doubles it).
+const MASSIF_BOOST: f32 = 2.0;
 
 /// The result of the plate simulation, per texel.
 pub struct Tectonics {
@@ -21,6 +23,8 @@ pub struct Tectonics {
     /// How strongly plates push this texel up, 0 to 1. Mountains erode where this is low and
     /// keep their height where it's high.
     pub mountain: Vec<f32>,
+    /// How fast the land here is pushed up while it erodes: `mountain`, raised further in massifs.
+    pub uplift: Vec<f32>,
 }
 
 struct Plate {
@@ -86,6 +90,7 @@ pub fn simulate(graph: &Graph, seed: u64) -> Tectonics {
     let continent_noise = Noise::new(seed, 13);
     let detail_noise = Noise::new(seed, 14);
     let belt_noise = Noise::new(seed, 15);
+    let massif_noise = Noise::new(seed, 16);
 
     // Width of plate-boundary features (mountain belts, trenches, rifts) in radians: roughly 600
     // blocks on big planets, but a larger share of small planets so they still get ranges.
@@ -94,6 +99,7 @@ pub fn simulate(graph: &Graph, seed: u64) -> Tectonics {
     let len = graph.directions.len();
     let mut height = Vec::with_capacity(len);
     let mut mountain = Vec::with_capacity(len);
+    let mut uplift_rate = Vec::with_capacity(len);
 
     for &direction in &graph.directions {
         // Plate edges follow warped directions so they wiggle instead of being straight Voronoi edges.
@@ -197,10 +203,19 @@ pub fn simulate(graph: &Graph, seed: u64) -> Tectonics {
         let rolling = detail_noise.fbm(scale(direction, 12.0), 4) * 35.0 * smoothstep(0.0, 0.2, continent);
 
         let land = smoothstep(-0.05, 0.05, continent);
-        let h = base + rolling + extra + uplift * MOUNTAIN_HEIGHT * land;
+        // A few stretches of the belts rise into massifs, much taller than other ranges. The noise
+        // only gets this high in a small part of the planet, so most belts never reach one.
+        let massif = smoothstep(0.25, 0.6, massif_noise.fbm(scale(direction, 3.0), 3));
+        let boost = 1.0 + MASSIF_BOOST * massif;
+        let h = base + rolling + extra + uplift * MOUNTAIN_HEIGHT * boost * land;
         height.push(h);
         mountain.push(uplift * land);
+        uplift_rate.push(uplift * land * boost);
     }
 
-    Tectonics { height, mountain }
+    Tectonics {
+        height,
+        mountain,
+        uplift: uplift_rate,
+    }
 }

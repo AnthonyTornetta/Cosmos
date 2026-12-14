@@ -42,13 +42,13 @@ const MAX_PATCHES: u32 = 64;
 /// The column's top is found like the voxel world defines it: the highest point where
 /// `lp_radius(p) <= terrain radius in p's direction`. Search downward from above the highest
 /// possible terrain in steps of `SEARCH_STEP` blocks, then bisect the step that crosses the surface.
-const SEARCH_STEP: f32 = 32.0;
+const SEARCH_STEP: f32 = 48.0;
 /// Columns that lean far from radial (near cube edges) cover the terrain's height range in a
 /// longer stretch, so allow plenty of steps.
 const MAX_SEARCH_STEPS: u32 = 64;
-const BISECTION_STEPS: u32 = 7;
+const BISECTION_STEPS: u32 = 8;
 /// Terrain is never more than this far above / below sea level (see `terrain.wesl`).
-const MAX_HEIGHT_ABOVE_SEA: f32 = 420.0;
+const MAX_HEIGHT_ABOVE_SEA: f32 = 1000.0;
 const MAX_DEPTH_BELOW_SEA: f32 = 300.0;
 
 struct PatchParams {

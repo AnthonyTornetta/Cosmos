@@ -5,7 +5,7 @@ use cosmos_core::{
     registry::Registry,
     structure::{
         coordinates::ChunkCoordinate,
-        planet::generation::biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+        planet::generation::biome::{Biome, BiomeParameters, BiomeRange, BiosphereBiomesRegistry},
     },
 };
 
@@ -44,6 +44,13 @@ impl TGenerateChunkMessage for GrassChunkNeedsGeneratedMessage {
     }
 }
 
+/// Elevation (50 is sea level, 20 blocks per point) above which trees stop and mountains are bare stone.
+const TREELINE_ELEVATION: f32 = 61.0;
+/// Elevation above which cold mountain tops are covered in snow.
+const SNOWLINE_ELEVATION: f32 = 65.0;
+/// Mountain tops only get snow below this temperature.
+const SNOW_MAX_TEMPERATURE: f32 = 30.0;
+
 fn register_biosphere_biomes(
     biome_registry: Res<Registry<Biome>>,
     mut biosphere_biomes_registry: ResMut<Registry<BiosphereBiomesRegistry>>,
@@ -51,6 +58,9 @@ fn register_biosphere_biomes(
     let biosphere_registry = biosphere_biomes_registry
         .from_id_mut(GrassBiosphereMarker::unlocalized_name())
         .expect("Missing grass biosphere registry!");
+
+    // Below the treeline. Above it, only the mountain biomes generate, whatever the climate.
+    let lowlands = BiomeRange::ANY.elevation(0.0..TREELINE_ELEVATION);
 
     if let Some(ocean) = biome_registry.from_id("cosmos:ocean") {
         biosphere_registry.register(
@@ -61,6 +71,7 @@ fn register_biosphere_biomes(
                 ideal_humidity: 55.0,
                 ideal_temperature: 55.0,
             },
+            lowlands.clone(),
         );
     } else {
         warn!("Missing ocean biome!");
@@ -74,6 +85,7 @@ fn register_biosphere_biomes(
                 ideal_humidity: 55.0,
                 ideal_temperature: 55.0,
             },
+            lowlands.clone(),
         );
     } else {
         warn!("Missing plains biome!");
@@ -88,9 +100,41 @@ fn register_biosphere_biomes(
                 ideal_humidity: 15.0,
                 ideal_temperature: 85.0,
             },
+            lowlands.clone(),
         );
     } else {
         warn!("Missing desert biome!");
+    }
+
+    if let Some(mountain) = biome_registry.from_id("cosmos:mountain") {
+        biosphere_registry.register(
+            mountain,
+            BiomeParameters {
+                ideal_elevation: TREELINE_ELEVATION,
+                ideal_humidity: 50.0,
+                ideal_temperature: 60.0,
+            },
+            BiomeRange::ANY.elevation(TREELINE_ELEVATION..101.0),
+        );
+    } else {
+        warn!("Missing mountain biome!");
+    }
+
+    if let Some(snowy_peaks) = biome_registry.from_id("cosmos:snowy_peaks") {
+        biosphere_registry.register(
+            snowy_peaks,
+            BiomeParameters {
+                ideal_elevation: SNOWLINE_ELEVATION,
+                ideal_humidity: 50.0,
+                // Splits from mountains halfway to theirs (60), at the top of this range.
+                ideal_temperature: 0.0,
+            },
+            BiomeRange::ANY
+                .elevation(SNOWLINE_ELEVATION..101.0)
+                .temperature(0.0..SNOW_MAX_TEMPERATURE),
+        );
+    } else {
+        warn!("Missing snowy peaks biome!");
     }
 }
 

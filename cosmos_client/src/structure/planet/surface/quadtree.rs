@@ -23,7 +23,13 @@ pub const MIN_CELL_BLOCKS: f32 = 16.0;
 
 /// The most terrain can rise above / sink below sea level, in blocks. Used to bound patches before
 /// their heights are known. Matches the limits in `surface_patches.wesl`.
-pub const MAX_RELIEF: f32 = 420.0;
+pub const MAX_RELIEF: f32 = 1000.0;
+
+/// The most terrain can rise above sea level on this planet, in blocks: [`MAX_RELIEF`], or less
+/// on planets whose edge is closer to the sea than that.
+fn max_relief(planet_blocks: f32, sea_level: f32) -> f32 {
+    MAX_RELIEF.min(planet_blocks / 2.0 - sea_level).max(0.0)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 /// One patch: `x`, `y` index the patch among the `2^level` x `2^level` patches of `face`.
@@ -97,7 +103,7 @@ impl NodeKey {
         let width = self.width(planet_blocks);
         // The column closest to the face's center reaches highest relative to its distance from it.
         let closest = [0.0f32.clamp(u, u + width), 0.0f32.clamp(v, v + width)];
-        height_at_radius(closest, sea_level + MAX_RELIEF) < closest[0].abs().max(closest[1].abs())
+        height_at_radius(closest, sea_level + max_relief(planet_blocks, sea_level)) < closest[0].abs().max(closest[1].abs())
     }
 
     /// A sphere (planet-local center, radius) that contains this patch's terrain.
@@ -369,14 +375,22 @@ mod tests {
     }
 
     #[test]
+    fn terrain_never_reaches_past_the_planet_edge() {
+        assert_eq!(max_relief(BLOCKS, SEA), MAX_RELIEF);
+        // A 128-chunk planet only has 512 blocks between the sea and its edge.
+        assert_eq!(max_relief(4096.0, 1536.0), 512.0);
+    }
+
+    #[test]
     fn patches_past_the_surface_edge_are_off_face_but_the_middle_is_not() {
         // The whole face's square reaches past where the surface turns onto other faces.
         assert!(!NodeKey::root(0).off_face(BLOCKS, SEA));
-        // The corner patch at level 4 (512 blocks, from -4096) is entirely past the edge.
+        // The corner patch at level 5 (256 blocks, from -4096) is entirely past the edge, even for
+        // the tallest terrain.
         assert!(
             NodeKey {
                 face: 0,
-                level: 4,
+                level: 5,
                 x: 0,
                 y: 0
             }

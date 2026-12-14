@@ -15,8 +15,10 @@ use super::BiosphereMarkerComponent;
 pub mod desert;
 pub mod ice;
 pub mod molten;
+pub mod mountain;
 pub mod ocean;
 pub mod plains;
+pub mod snowy_peaks;
 
 fn construct_lookup_tables(mut registry: ResMut<Registry<BiosphereBiomesRegistry>>) {
     for registry in registry.iter_mut() {
@@ -79,4 +81,6 @@ pub(super) fn register(app: &mut App) {
     desert::register(app);
     plains::register(app);
     ocean::register(app);
+    mountain::register(app);
+    snowy_peaks::register(app);
 }

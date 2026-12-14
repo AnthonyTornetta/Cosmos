@@ -47,9 +47,9 @@ fn shade(map: &PlanetMapData, d: [f32; 3], pixel_angle: f32) -> f32 {
     ((-dx * light[0] - dy * light[1] + light[2]) / normal_len).clamp(0.0, 1.0)
 }
 
-pub fn map_command(seed: u64, sea_level: f32, width: usize, out_dir: &Path, name: &str) {
+pub fn map_command(seed: u64, sea_level: f32, max_height: f32, width: usize, out_dir: &Path, name: &str) {
     let start = Instant::now();
-    let map = generate(&MapSettings { seed, sea_level });
+    let map = generate(&MapSettings { seed, sea_level, max_height });
     let n = map.grid.n;
     println!(
         "map: {n}x{n} per face ({:.1} blocks/texel), {} river segments, generated in {:.2}s",
@@ -139,12 +139,6 @@ pub fn map_command(seed: u64, sea_level: f32, width: usize, out_dir: &Path, name
     let mut humidity = Image::new(width, height);
     let mut mountains = Image::new(width, height);
     let mut biomes = Image::new(width, height);
-    // The grass biosphere's biomes (`grass_biosphere.rs`): (elevation, humidity, temperature) and color.
-    let grass_biomes = [
-        ([49.0, 55.0, 55.0], [40.0, 80.0, 170.0]),
-        ([50.0, 55.0, 55.0], [70.0, 150.0, 60.0]),
-        ([50.0, 15.0, 85.0], [225.0, 200.0, 120.0]),
-    ];
 
     for y in 0..height {
         for x in 0..width {
@@ -168,14 +162,7 @@ pub fn map_command(seed: u64, sea_level: f32, width: usize, out_dir: &Path, name
             let base = if texel.flags & flags::OCEAN != 0 { [30.0, 30.0, 60.0] } else { mix([215.0, 180.0, 110.0], [30.0, 140.0, 60.0], w) };
             humidity.set(x, y, base);
             let params = [50.0 + h * 0.05, texel.humidity as f32, texel.temperature as f32];
-            let biome = grass_biomes
-                .iter()
-                .min_by(|a, b| {
-                    let d = |p: [f32; 3]| (0..3).map(|k| (p[k] - params[k]).powi(2)).sum::<f32>();
-                    d(a.0).total_cmp(&d(b.0))
-                })
-                .unwrap();
-            biomes.set(x, y, biome.1);
+            biomes.set(x, y, grass_biome_color(params));
             let m = texel.mountain as f32 / 255.0;
             mountains.set(x, y, mix(height_color(h).map(|c| c * 0.4), [255.0, 80.0, 40.0], m));
         }
@@ -198,4 +185,32 @@ pub fn map_command(seed: u64, sea_level: f32, width: usize, out_dir: &Path, name
         image.save(&path);
         println!("wrote {}", path.display());
     }
+}
+
+/// The color of the grass biosphere's biome (`grass_biosphere.rs`) for `params`: (elevation,
+/// humidity, temperature), picked the way `BiosphereBiomesRegistry` does.
+pub fn grass_biome_color(params: [f32; 3]) -> [f32; 3] {
+    // The grass biosphere's biomes (`grass_biosphere.rs`): ideal (elevation, humidity, temperature),
+    // the (min, max) of each that they generate in, and color.
+    const ANY: [f32; 2] = [0.0, 101.0];
+    const LOWLANDS: [f32; 2] = [0.0, 61.0];
+    let grass_biomes = [
+        ([49.0, 55.0, 55.0], [LOWLANDS, ANY, ANY], [40.0, 80.0, 170.0]),
+        ([50.0, 55.0, 55.0], [LOWLANDS, ANY, ANY], [70.0, 150.0, 60.0]),
+        ([50.0, 15.0, 85.0], [LOWLANDS, ANY, ANY], [225.0, 200.0, 120.0]),
+        ([61.0, 50.0, 60.0], [[61.0, 101.0], ANY, ANY], [130.0, 130.0, 130.0]),
+        ([65.0, 50.0, 0.0], [[65.0, 101.0], ANY, [0.0, 30.0]], [245.0, 245.0, 250.0]),
+    ];
+
+    // Biome lookups use whole points.
+    let params = params.map(|p| p.clamp(0.0, 100.0).floor());
+    let d = |p: [f32; 3]| (0..3).map(|k| (p[k] - params[k]).powi(2)).sum::<f32>();
+    let in_range = |r: &[[f32; 2]; 3]| (0..3).all(|k| params[k] >= r[k][0] && params[k] < r[k][1]);
+    grass_biomes
+        .iter()
+        .filter(|b| in_range(&b.1))
+        .min_by(|a, b| d(a.0).total_cmp(&d(b.0)))
+        .or_else(|| grass_biomes.iter().min_by(|a, b| d(a.0).total_cmp(&d(b.0))))
+        .unwrap()
+        .2
 }

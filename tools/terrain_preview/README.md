@@ -31,6 +31,7 @@ game's workers do.
   - `--span=2048`: width in blocks
   - `--res=1024`: pixels per side
   - `--contour=16`: blocks between contour lines (0 turns them off)
+  - `--biomes=1`: colors land by the grass biosphere's biome instead of by height
   - `--up=surface`: what counts as flat when shading. `surface` shades against the smooth
     rounded cube, so only terrain relief shows. `face` uses the planet face axis, which is "up"
     for gravity and players in-game. Near cube edges, the planet's curvature then shows as real

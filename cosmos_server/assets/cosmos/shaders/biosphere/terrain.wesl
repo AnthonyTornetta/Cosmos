@@ -38,7 +38,7 @@ const HILL_HEIGHT: f32 = 26.0;
 const CRAG_HEIGHT: f32 = 90.0;
 
 /// Terrain stays within these bounds (see `surface_patches.wesl` and the client's quadtree).
-const MAX_HEIGHT_ABOVE_SEA: f32 = 419.0;
+const MAX_HEIGHT_ABOVE_SEA: f32 = 999.0;
 const MAX_DEPTH_BELOW_SEA: f32 = 299.0;
 
 /// How far a river's valley reaches beyond its banks, at most. Rivers are found through the map
@@ -51,6 +51,8 @@ const LAKE_RIM_DROP: f32 = 40.0;
 
 /// Elevation-parameter points per block of height (see `SurfaceShape::elevation`).
 const ELEVATION_PER_BLOCK: f32 = 0.05;
+/// How far noise moves the elevation parameter up or down on high ground, in points.
+const ELEVATION_WIGGLE: f32 = 1.5;
 
 /// Plain fractal noise in about [-1, 1].
 fn fbm(p: vec3<f32>, octaves: i32) -> f32 {
@@ -195,6 +197,11 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     }
 
     h = clamp(h, -MAX_DEPTH_BELOW_SEA, MAX_HEIGHT_ABOVE_SEA);
-    let elevation = clamp(50.0 + h * ELEVATION_PER_BLOCK, 0.0, 100.0);
+    // Biomes are picked by whole elevation points (20 blocks each), so the treeline and snowline
+    // would follow contour lines. Noise makes them ragged. It fades in above the shore, so where
+    // the sea's biomes end stays put.
+    let q = p * (1.0 / 60.0);
+    let ragged = ELEVATION_WIGGLE * smoothstep(60.0, 140.0, h) * noise(q.x - 211.0, q.y + 47.0, q.z + 389.0);
+    let elevation = clamp(50.0 + h * ELEVATION_PER_BLOCK + ragged, 0.0, 100.0);
     return SurfaceShape(sea_level + h, sea_level + water, elevation, info.temperature, info.humidity);
 }

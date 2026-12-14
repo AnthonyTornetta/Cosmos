@@ -16,6 +16,7 @@ cosmos:lava=Lava
 cosmos:ice=Ice
 cosmos:water=Water
 cosmos:sand=Sand
+cosmos:snow=Snow
 cosmos:cactus=Cactus
 cosmos:build_block=Build Block
 cosmos:door=Door

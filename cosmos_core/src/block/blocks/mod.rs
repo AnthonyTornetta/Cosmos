@@ -210,6 +210,13 @@ fn add_cosmos_blocks(
     );
 
     blocks.register(
+        BlockBuilder::new("cosmos:snow", 2.0, 10.0, 5.0)
+            .add_property(BlockProperty::Full)
+            .with_category("cosmos:natural")
+            .create(),
+    );
+
+    blocks.register(
         BlockBuilder::new("cosmos:cactus", 0.8, 10.0, 5.0)
             .add_property(BlockProperty::Full)
             .with_category("cosmos:natural")

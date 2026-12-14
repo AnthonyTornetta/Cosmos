@@ -78,6 +78,7 @@ fn create_default_shop_entires(mut commands: Commands, items: Res<Registry<Item>
         price("molten", 1),
         price("stone", 1),
         price("sand", 3),
+        price("snow", 2),
         price("cactus", 20),
     ]
     .into_iter()

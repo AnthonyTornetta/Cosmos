@@ -1083,7 +1083,7 @@ pub(super) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cosmos_core::structure::{dynamic_structure::DynamicStructure, planet::generation::block_layers::BlockLayers};
+    use cosmos_core::structure::{dynamic_structure::DynamicStructure, planet::generation::{biome::BiomeRange, block_layers::BlockLayers}};
 
     fn test_key(n: u32) -> LodKey {
         LodKey {
@@ -1271,6 +1271,7 @@ mod tests {
                 ideal_humidity: 50.0,
                 ideal_temperature: 50.0,
             },
+            BiomeRange::ANY,
         );
         planet_biomes.construct_lookup_table();
         let mut biosphere_biomes = Registry::new("cosmos:biosphere_biomes");
