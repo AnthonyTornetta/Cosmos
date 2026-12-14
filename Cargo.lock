@@ -646,6 +646,7 @@ dependencies = [
 [[package]]
 name = "bevy_app_compute"
 version = "0.17.0"
+source = "git+https://github.com/AnthonyTornetta/bevy_easy_compute?rev=cd6a8c378f6573f64aaebc1c147ec6dfc48f7611#cd6a8c378f6573f64aaebc1c147ec6dfc48f7611"
 dependencies = [
  "bevy",
  "bytemuck",
