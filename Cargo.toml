@@ -1,6 +1,6 @@
 [workspace]
 
-members = ["cosmos_client", "cosmos_core", "cosmos_server"]
+members = ["cosmos_client", "cosmos_core", "cosmos_planet_map", "cosmos_server"]
 
 # Fixed wgpu issue
 resolver = "2"
@@ -16,7 +16,7 @@ bevy_rapier3d = { git = "https://github.com/AnthonyTornetta/rapier", rev = "e43e
     "dim3",
 ] }
 
-bevy_app_compute = { git = "https://github.com/AnthonyTornetta/bevy_easy_compute", rev = "78f5fc7549381c9aa9f6aeb8d74668fc62670573" }
+bevy_app_compute = { git = "https://github.com/AnthonyTornetta/bevy_easy_compute", rev = "cd6a8c378f6573f64aaebc1c147ec6dfc48f7611" }
 
 renet = { git = "https://github.com/AnthonyTornetta/renet", rev = "eba86be1cfff50011cab32bf6e603140ba1e75f5" }
 renet_steam = { git = "https://github.com/AnthonyTornetta/renet", rev = "eba86be1cfff50011cab32bf6e603140ba1e75f5" }
@@ -68,6 +68,10 @@ mc_schem = "1.4.2"
 
 # For any non workspace package
 [profile.dev.package."*"]
+opt-level = 3
+
+# Planet maps take seconds to generate when optimized, and ten times longer when not.
+[profile.dev.package.cosmos_planet_map]
 opt-level = 3
 
 # Makes rapier faster

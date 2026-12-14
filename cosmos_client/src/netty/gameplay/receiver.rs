@@ -392,6 +392,9 @@ pub(crate) fn client_sync_players(
                                 Transform::from_translation(camera_offset),
                                 Projection::from(PerspectiveProjection {
                                     fov: (desired_fov.0 / 180.0) * std::f32::consts::PI,
+                                    // The projection itself has an infinite far plane; this only
+                                    // limits frustum culling. Planets are drawn from far away.
+                                    far: 1_000_000.0,
                                     ..default()
                                 }),
                                 Camera3d::default(),

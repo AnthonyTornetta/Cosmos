@@ -1,0 +1,20 @@
+[package]
+name = "terrain_preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Runs the biosphere terrain shaders on the GPU and renders previews as PNGs."
+
+# Standalone: not part of the game's workspace, so it doesn't slow down normal builds.
+[workspace]
+
+[dependencies]
+wgpu = "=30.0.2"
+pollster = "=1.0.1"
+bytemuck = { version = "1", features = ["derive"] }
+wesl = "=0.6.0"
+png = "=0.18.0"
+cosmos_planet_map = { path = "../../cosmos_planet_map" }
+
+[profile.dev]
+opt-level = 2

@@ -56,9 +56,10 @@ fn register_biosphere_biomes(
         biosphere_registry.register(
             ocean,
             BiomeParameters {
+                // Same climate as plains, so the two split on depth alone (10 blocks below sea level).
                 ideal_elevation: 49.0,
-                ideal_humidity: 0.0,
-                ideal_temperature: 30.0,
+                ideal_humidity: 55.0,
+                ideal_temperature: 55.0,
             },
         );
     } else {
@@ -70,8 +71,8 @@ fn register_biosphere_biomes(
             plains,
             BiomeParameters {
                 ideal_elevation: 50.0,
-                ideal_humidity: 0.0,
-                ideal_temperature: 30.0,
+                ideal_humidity: 55.0,
+                ideal_temperature: 55.0,
             },
         );
     } else {
@@ -82,9 +83,10 @@ fn register_biosphere_biomes(
         biosphere_registry.register(
             desert,
             BiomeParameters {
+                // Hot and dry: the subtropics and the far side of mountains from the sea.
                 ideal_elevation: 50.0,
-                ideal_humidity: 0.0,
-                ideal_temperature: 100.0,
+                ideal_humidity: 15.0,
+                ideal_temperature: 85.0,
             },
         );
     } else {

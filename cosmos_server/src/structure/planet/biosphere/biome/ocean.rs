@@ -1,4 +1,4 @@
-//! Desert biome
+//! Ocean biome
 
 use bevy::prelude::*;
 use cosmos_core::{block::Block, registry::Registry, state::GameState, structure::planet::generation::block_layers::BlockLayers};

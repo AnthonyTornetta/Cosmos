@@ -1,0 +1,9 @@
+[package]
+name = "cosmos_planet_map"
+version = "0.0.9"
+edition = "2024"
+publish = false
+description = "Generates each planet's map: plates, erosion, lakes, rivers and climate on a coarse cube map."
+
+# No dependencies: the terrain preview tool builds this crate on its own.
+[dependencies]

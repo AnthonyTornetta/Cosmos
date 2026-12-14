@@ -8,6 +8,7 @@ use crate::{
     block::lighting::BlockLighting,
 };
 use bevy::{
+    ecs::system::SystemParam,
     platform::collections::HashSet,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task},
@@ -726,6 +727,27 @@ fn mark_non_dirty(lod: &mut Lod) {
 
 #[derive(Resource, Debug, Default, Deref, DerefMut)]
 struct RenderingLods(Vec<(Entity, RenderingLod)>);
+
+#[derive(SystemParam)]
+/// Whether a structure's drawn LOD meshes are still catching up with its [`LodComponent`].
+pub(crate) struct LodRenderProgress<'w, 's> {
+    uploading: Query<'w, 's, (), With<LodMeshUploads>>,
+    rendering: Option<Res<'w, RenderingLods>>,
+    needed: Option<Res<'w, NeedLods>>,
+}
+
+impl LodRenderProgress<'_, '_> {
+    /// True while `structure`'s LOD is waiting to be meshed, being meshed, or having its meshes
+    /// uploaded. Old meshes stay on screen until then, so what's drawn doesn't match the LOD yet.
+    ///
+    /// Changes to the LOD that haven't been noticed yet don't count: check the LOD for dirty
+    /// nodes too.
+    pub(crate) fn is_busy(&self, structure: Entity) -> bool {
+        self.uploading.contains(structure)
+            || self.rendering.as_ref().is_some_and(|r| r.iter().any(|(e, _)| *e == structure))
+            || self.needed.as_ref().is_some_and(|n| n.0.contains(&structure))
+    }
+}
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(

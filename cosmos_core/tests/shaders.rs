@@ -99,25 +99,31 @@ fn material_and_terrain_shaders_compile_with_bevy_020() {
         for path in paths {
             let name = path.strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/");
             let mut source = fs::read_to_string(&path).unwrap();
-            if name.ends_with("biosphere/main.wesl") {
+            // Fill in the templates the way `shader_assembler.rs` does.
+            // Both templates assign each biosphere's result to `surface`.
+            let template_target = (name.ends_with("biosphere/main.wesl") || name.ends_with("biosphere/surface_patches.wesl"))
+                .then_some("surface");
+            if let Some(assign_to) = template_target {
                 source = source.replace(
                     "// generate_imports",
                     r#"
-import package::cosmos::shaders::biosphere::biospheres::grass::generate as generate_0;
-import package::cosmos::shaders::biosphere::biospheres::ice::generate as generate_1;
-import package::cosmos::shaders::biosphere::biospheres::molten::generate as generate_2;
+import package::cosmos::shaders::biosphere::biospheres::grass::generate_surface as generate_surface_0;
+import package::cosmos::shaders::biosphere::biospheres::ice::generate_surface as generate_surface_1;
+import package::cosmos::shaders::biosphere::biospheres::molten::generate_surface as generate_surface_2;
 "#,
                 );
                 source = source.replace(
                     "// generate_biosphere_switch",
-                    r#"
-switch param.biosphere_id.x {
-    case 0u: { values[idx] = generate_0(param, coords); }
-    case 1u: { values[idx] = generate_1(param, coords); }
-    case 2u: { values[idx] = generate_2(param, coords); }
-    default: { break; }
-}
-"#,
+                    &format!(
+                        r#"
+switch param.biosphere_id.x {{
+    case 0u: {{ {assign_to} = generate_surface_0(param, surface_point); }}
+    case 1u: {{ {assign_to} = generate_surface_1(param, surface_point); }}
+    case 2u: {{ {assign_to} = generate_surface_2(param, surface_point); }}
+    default: {{ break; }}
+}}
+"#
+                    ),
                 );
             }
             let shader = Shader::from_wesl(source, name.clone());
@@ -125,8 +131,8 @@ switch param.biosphere_id.x {
             cache.set_shader(h.id(), shader.clone());
             if root == "cosmos_server" {
                 // The client receives the same files in a temporary namespace.
-                let client_path = if name.ends_with("/main.wesl") {
-                    "temp/shaders/biosphere/main.wesl".to_owned()
+                let client_path = if template_target.is_some() {
+                    format!("temp/shaders/biosphere/{}", name.rsplit('/').next().unwrap())
                 } else {
                     format!("temp/shaders/biosphere/{name}")
                 };
@@ -138,11 +144,11 @@ switch param.biosphere_id.x {
                 let client_shader = Shader::from_wesl(client_source, client_path.clone());
                 let client_handle = assets.add(client_shader.clone());
                 cache.set_shader(client_handle.id(), client_shader);
-                if name.ends_with("/main.wesl") {
+                if template_target.is_some() {
                     targets.push((client_path, client_handle.id()));
                 }
             }
-            if !name.contains("biosphere/") || name.ends_with("/main.wesl") {
+            if !name.contains("biosphere/") || template_target.is_some() {
                 targets.push((name, h.id()));
             }
         }

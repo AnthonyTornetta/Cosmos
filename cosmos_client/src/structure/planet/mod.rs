@@ -25,6 +25,7 @@ pub mod generation;
 mod lods;
 mod planet_skybox;
 mod rotate_around_planet;
+mod surface;
 
 // #[cfg(debug_assertions)]
 const RENDER_DISTANCE: UnboundCoordinateType = 4;
@@ -181,6 +182,7 @@ pub(super) fn register(app: &mut App) {
     lods::register(app);
     generation::register(app);
     planet_skybox::register(app);
+    surface::register(app);
 
     app.add_systems(
         FixedUpdate,

@@ -1,6 +1,7 @@
 //! Responsible for the collider generation of a structure.structure_physics.rs
 
-use std::sync::RwLockReadGuard;
+use std::collections::VecDeque;
+use std::sync::{Arc, RwLockReadGuard};
 
 use crate::block::Block;
 use crate::block::blocks::fluid::FLUID_COLLISION_GROUP;
@@ -13,10 +14,10 @@ use crate::registry::{ReadOnlyRegistry, Registry};
 use crate::state::GameState;
 use crate::structure::block_storage::BlockStorer;
 use crate::structure::chunk::{CHUNK_DIMENSIONS, Chunk, ChunkUnloadMessage};
-use crate::structure::coordinates::{ChunkBlockCoordinate, ChunkCoordinate, CoordinateType};
+use crate::structure::coordinates::{ChunkBlockCoordinate, ChunkCoordinate, UnboundChunkCoordinate};
 use crate::structure::events::ChunkSetMessage;
 use crate::structure::{ChunkNeighbors, Structure};
-use bevy::platform::collections::HashSet;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::futures_lite::future;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -54,14 +55,68 @@ struct ChunkPhysicsParts {
     pairs: Vec<ColliderChunkPair>,
 }
 
-/// This works by first checking if the cube that is within its bounds contains either all solid or empty blocks
+/// Blocks along each side of a chunk.
+const DIM: usize = CHUNK_DIMENSIONS as usize;
+
+/// Index of a block in a chunk-sized mask.
+fn mask_index(x: usize, y: usize, z: usize) -> usize {
+    (z * DIM + y) * DIM + x
+}
+
+/// Covers every set block of `mask` with as few boxes as is quick to find, and clears `mask`.
 ///
-/// If it does, this exits either creating a single cube collider for that or no collider
+/// Greedy: from each block not yet covered, a box grows along x as far as it can, then along y
+/// while every row is full, then along z while every layer is full. A chunk that's all one kind of
+/// block becomes a single box, where the old octree only merged aligned power-of-two cubes.
 ///
-/// Otherwise, this recursively calls itself 8 times breaking this large cube into 8 equally sized smaller
-/// cubes and repeating this process.
+/// Returns each box's center (relative to the chunk's center) and half extents.
+fn merge_into_boxes(mask: &mut [bool]) -> Vec<(Vect, Vect)> {
+    debug_assert_eq!(mask.len(), DIM * DIM * DIM);
+    let mut boxes = vec![];
+    for z in 0..DIM {
+        for y in 0..DIM {
+            for x in 0..DIM {
+                if !mask[mask_index(x, y, z)] {
+                    continue;
+                }
+
+                let mut w = 1;
+                while x + w < DIM && mask[mask_index(x + w, y, z)] {
+                    w += 1;
+                }
+                let mut h = 1;
+                while y + h < DIM && (x..x + w).all(|xx| mask[mask_index(xx, y + h, z)]) {
+                    h += 1;
+                }
+                let mut d = 1;
+                while z + d < DIM && (y..y + h).all(|yy| (x..x + w).all(|xx| mask[mask_index(xx, yy, z + d)])) {
+                    d += 1;
+                }
+
+                for zz in z..z + d {
+                    for yy in y..y + h {
+                        for xx in x..x + w {
+                            mask[mask_index(xx, yy, zz)] = false;
+                        }
+                    }
+                }
+
+                let half = Vect::new(w as f32, h as f32, d as f32) / 2.0;
+                let center = Vect::new(x as f32, y as f32, z as f32) + half - DIM as f32 / 2.0;
+                boxes.push((center, half));
+            }
+        }
+    }
+    boxes
+}
+
+/// The colliders of a chunk's blocks.
 ///
-/// This prevents the creation of tons of small colliders while being relatively easy to implement.
+/// Full solid blocks and fluid blocks are merged into as few boxes as possible (see
+/// [`merge_into_boxes`]): planet chunks are mostly those, and every box costs physics time (a chunk
+/// of sea used to be 32768 of them). Every other block gets its own colliders.
+///
+/// The mass is the total density of the full solid blocks.
 fn generate_colliders(
     neighbors: ChunkNeighbors<'_>,
     chunk: &Chunk,
@@ -70,245 +125,74 @@ fn generate_colliders(
     colliders: &mut Vec<(Vect, Rot, Collider)>,
     sensor_colliders: &mut Vec<(Vect, Rot, Collider)>,
     fluid_colliders: &mut Vec<(Vect, Rot, Collider)>,
-    location: Vect,
-    offset: ChunkBlockCoordinate,
-    size: CoordinateType,
     mass: &mut f32,
 ) {
-    let mut contains_any_empty_block = None;
-    let mut can_be_one_square_collider = true;
+    let mut solid = vec![false; DIM * DIM * DIM];
+    let mut fluid = vec![false; DIM * DIM * DIM];
 
-    let mut temp_mass = 0.0;
-
-    for z in offset.z..(offset.z + size) {
-        for y in offset.y..(offset.y + size) {
-            for x in offset.x..(offset.x + size) {
+    for z in 0..CHUNK_DIMENSIONS {
+        for y in 0..CHUNK_DIMENSIONS {
+            for x in 0..CHUNK_DIMENSIONS {
                 let coord = ChunkBlockCoordinate::new(x, y, z).expect("Invalid chunk coordinate");
-
                 let block = blocks.from_numeric_id(chunk.block_at(coord));
+                let index = mask_index(x as usize, y as usize, z as usize);
+                let location = Vect::new(x as f32, y as f32, z as f32) + 0.5 - DIM as f32 / 2.0;
 
-                let block_mass = block.density(); // mass = volume * density = 1*1*1*density = density
-
-                temp_mass += block_mass;
-
-                let (is_empty, is_different) = match colliders_registry.from_id(block.unlocalized_name()).map(|x| &x.collider) {
-                    Some(BlockColliderType::Full(mode)) => match mode {
-                        BlockColliderMode::NormalCollider => (false, false),
-                        BlockColliderMode::SensorCollider => {
-                            if size == 1 {
-                                sensor_colliders.push((location, Rot::IDENTITY, Collider::cuboid(0.5, 0.5, 0.5)));
-                            }
-
-                            can_be_one_square_collider = false;
-                            (false, true)
-                        }
-                    },
-                    Some(BlockColliderType::Fluid) => {
-                        // TODO: Make this good
-                        if size == 1 {
-                            fluid_colliders.push((location, Rot::IDENTITY, Collider::cuboid(0.5, 0.5, 0.5)));
-                        }
-
-                        can_be_one_square_collider = false;
-                        (false, true)
+                match colliders_registry.from_id(block.unlocalized_name()).map(|x| &x.collider) {
+                    Some(BlockColliderType::Full(BlockColliderMode::NormalCollider)) => {
+                        solid[index] = true;
+                        // mass = volume * density = 1*1*1*density = density
+                        *mass += block.density();
                     }
-                    Some(BlockColliderType::Empty) => (true, false),
+                    Some(BlockColliderType::Full(BlockColliderMode::SensorCollider)) => {
+                        sensor_colliders.push((location, Rot::IDENTITY, Collider::cuboid(0.5, 0.5, 0.5)));
+                    }
+                    Some(BlockColliderType::Fluid) => fluid[index] = true,
+                    Some(BlockColliderType::Empty) => {}
                     Some(BlockColliderType::Custom(custom_colliders)) => {
-                        if size == 1 {
-                            let block_rotation = chunk.block_rotation(coord).as_quat();
-
-                            process_custom_collider(custom_colliders, location, block_rotation, colliders, sensor_colliders);
-                        }
-
-                        can_be_one_square_collider = false;
-                        (false, true)
+                        let block_rotation = chunk.block_rotation(coord).as_quat();
+                        process_custom_collider(custom_colliders, location, block_rotation, colliders, sensor_colliders);
                     }
                     Some(BlockColliderType::Connected(connected_colliders)) => {
-                        can_be_one_square_collider = false;
+                        let block_rotation = chunk.block_rotation(coord).as_quat();
 
-                        if size == 1 {
-                            let block_rotation = chunk.block_rotation(coord).as_quat();
+                        let check_coord_connection = |dir: UnboundChunkBlockCoordinate| {
+                            ChunkBlockCoordinate::try_from(coord + dir)
+                                .map(|x| block.should_connect_with(blocks.from_numeric_id(chunk.block_at(x))))
+                                .unwrap_or_else(|_| {
+                                    neighbors
+                                        .check_at(coord + dir)
+                                        .map(|(c, coord)| block.should_connect_with(blocks.from_numeric_id(c.block_at(coord))))
+                                        .unwrap_or(false)
+                                })
+                        };
 
-                            let check_coord_connection = |dir: UnboundChunkBlockCoordinate| {
-                                ChunkBlockCoordinate::try_from(coord + dir)
-                                    .map(|x| block.should_connect_with(blocks.from_numeric_id(chunk.block_at(x))))
-                                    .unwrap_or_else(|_| {
-                                        neighbors
-                                            .check_at(coord + dir)
-                                            .map(|(c, coord)| block.should_connect_with(blocks.from_numeric_id(c.block_at(coord))))
-                                            .unwrap_or(false)
-                                    })
-                            };
-
-                            // check connections
-                            let neg_x = check_coord_connection(UnboundChunkBlockCoordinate::NEG_X);
-                            let neg_y = check_coord_connection(UnboundChunkBlockCoordinate::NEG_Y);
-                            let neg_z = check_coord_connection(UnboundChunkBlockCoordinate::NEG_Z);
-
-                            let pos_x = check_coord_connection(UnboundChunkBlockCoordinate::POS_X);
-                            let pos_y = check_coord_connection(UnboundChunkBlockCoordinate::POS_Y);
-                            let pos_z = check_coord_connection(UnboundChunkBlockCoordinate::POS_Z);
-
-                            process_connected_colliders(
-                                pos_x,
-                                neg_x,
-                                pos_y,
-                                neg_y,
-                                pos_z,
-                                neg_z,
-                                connected_colliders,
-                                location,
-                                block_rotation,
-                                colliders,
-                                sensor_colliders,
-                            );
-                        }
-
-                        (false, true)
+                        process_connected_colliders(
+                            check_coord_connection(UnboundChunkBlockCoordinate::POS_X),
+                            check_coord_connection(UnboundChunkBlockCoordinate::NEG_X),
+                            check_coord_connection(UnboundChunkBlockCoordinate::POS_Y),
+                            check_coord_connection(UnboundChunkBlockCoordinate::NEG_Y),
+                            check_coord_connection(UnboundChunkBlockCoordinate::POS_Z),
+                            check_coord_connection(UnboundChunkBlockCoordinate::NEG_Z),
+                            connected_colliders,
+                            location,
+                            block_rotation,
+                            colliders,
+                            sensor_colliders,
+                        );
                     }
                     None => panic!("Got None for block collider for block {}!", block.unlocalized_name()),
-                };
-
-                let Some(contains_any_empty_block) = contains_any_empty_block else {
-                    contains_any_empty_block = Some(is_empty);
-                    continue;
-                };
-                if contains_any_empty_block != is_empty || is_different {
-                    let s2 = size / 2;
-                    let s4 = s2 as f32 / 2.0;
-
-                    // left bottom back
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x - s4, location.y - s4, location.z - s4),
-                        ChunkBlockCoordinate::new(offset.x, offset.y, offset.z).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // right bottom back
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x + s4, location.y - s4, location.z - s4),
-                        ChunkBlockCoordinate::new(offset.x + s2, offset.y, offset.z).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // left top back
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x - s4, location.y + s4, location.z - s4),
-                        ChunkBlockCoordinate::new(offset.x, offset.y + s2, offset.z).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // left bottom front
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x - s4, location.y - s4, location.z + s4),
-                        ChunkBlockCoordinate::new(offset.x, offset.y, offset.z + s2).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // right bottom front
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x + s4, location.y - s4, location.z + s4),
-                        ChunkBlockCoordinate::new(offset.x + s2, offset.y, offset.z + s2).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // left top front
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x - s4, location.y + s4, location.z + s4),
-                        ChunkBlockCoordinate::new(offset.x, offset.y + s2, offset.z + s2).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // right top front
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x + s4, location.y + s4, location.z + s4),
-                        ChunkBlockCoordinate::new(offset.x + s2, offset.y + s2, offset.z + s2).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-
-                    // right top back
-                    generate_colliders(
-                        neighbors,
-                        chunk,
-                        blocks,
-                        colliders_registry,
-                        colliders,
-                        sensor_colliders,
-                        fluid_colliders,
-                        Vect::new(location.x + s4, location.y + s4, location.z - s4),
-                        ChunkBlockCoordinate::new(offset.x + s2, offset.y + s2, offset.z).expect("Invalid chunk coordinate"),
-                        s2,
-                        mass,
-                    );
-                    return;
                 }
             }
         }
     }
 
-    // If this `last_seen_empty` is false, then the cube is completely filled
-    if !contains_any_empty_block.unwrap() && can_be_one_square_collider {
-        let s2 = size as f32 / 2.0;
-
-        *mass += temp_mass;
-
-        colliders.push((location, Rot::IDENTITY, Collider::cuboid(s2, s2, s2)));
+    for (mask, out) in [(&mut solid, colliders), (&mut fluid, fluid_colliders)] {
+        out.extend(
+            merge_into_boxes(mask)
+                .into_iter()
+                .map(|(center, half)| (center, Rot::IDENTITY, Collider::cuboid(half.x, half.y, half.z))),
+        );
     }
 }
 
@@ -406,9 +290,6 @@ fn generate_chunk_collider(
         &mut colliders,
         &mut sensor_colliders,
         &mut fluid_colliders,
-        Vect::ZERO,
-        ChunkBlockCoordinate::ZERO,
-        CHUNK_DIMENSIONS,
         &mut mass,
     );
 
@@ -441,8 +322,29 @@ struct ChunkNeedsPhysicsMessage {
     structure_entity: Entity,
 }
 
-#[derive(Resource, Deref, DerefMut, Default)]
-struct ChunksToGenerateColliders(Vec<(ChunkCoordinate, Entity)>);
+#[derive(Resource, Default)]
+/// Chunks waiting for their colliders to be generated, oldest first, each at most once.
+struct ChunksToGenerateColliders {
+    queue: VecDeque<(ChunkCoordinate, Entity)>,
+    queued: HashSet<(ChunkCoordinate, Entity)>,
+}
+
+impl ChunksToGenerateColliders {
+    fn push(&mut self, chunk: ChunkCoordinate, structure_entity: Entity) {
+        if self.queued.insert((chunk, structure_entity)) {
+            self.queue.push_back((chunk, structure_entity));
+        }
+    }
+
+    /// Takes up to `max` of the oldest chunks.
+    fn take_batch(&mut self, max: usize) -> Vec<(ChunkCoordinate, Entity)> {
+        let batch = self.queue.drain(..self.queue.len().min(max)).collect::<Vec<_>>();
+        for entry in &batch {
+            self.queued.remove(entry);
+        }
+        batch
+    }
+}
 
 struct GeneratingChunkCollidersResult {
     chunk_entity: Entity,
@@ -565,6 +467,30 @@ fn read_physics_task(
     }
 }
 
+/// The most chunks whose colliders are generated in one batch. Copying the chunks for the batch
+/// happens on the main thread, so this keeps a burst of new chunks (like flying over a planet)
+/// from stalling a frame.
+const MAX_CHUNKS_PER_COLLIDER_BATCH: usize = 64;
+
+/// Whether any block on `chunk`'s side facing `toward` (a unit offset) has connected colliders,
+/// which depend on the blocks next to them.
+fn face_has_connected_colliders(chunk: &Chunk, toward: UnboundChunkBlockCoordinate, connected: &[bool]) -> bool {
+    let edge = |d| if d > 0 { CHUNK_DIMENSIONS - 1 } else { 0 };
+    (0..CHUNK_DIMENSIONS).any(|a| {
+        (0..CHUNK_DIMENSIONS).any(|b| {
+            let (x, y, z) = if toward.x != 0 {
+                (edge(toward.x), a, b)
+            } else if toward.y != 0 {
+                (a, edge(toward.y), b)
+            } else {
+                (a, b, edge(toward.z))
+            };
+            let id = chunk.block_at(ChunkBlockCoordinate::new(x, y, z).expect("On the chunk"));
+            connected.get(id as usize).copied().unwrap_or(false)
+        })
+    })
+}
+
 /// This system is responsible for adding colliders to chunks
 ///
 /// Due to bevy_rapier issues, the colliders cannot be children of the chunks, but rather have to be
@@ -579,48 +505,58 @@ fn listen_for_new_physics_event(
     mut todo: ResMut<ChunksToGenerateColliders>,
     generating: Option<Res<GeneratingChunkCollidersTask>>,
 ) {
-    if event_reader.is_empty() && todo.is_empty() {
+    if event_reader.is_empty() && todo.queue.is_empty() {
         return;
     }
 
-    let to_process = event_reader.read().collect::<Vec<&ChunkNeedsPhysicsMessage>>();
+    if !event_reader.is_empty() {
+        // Which blocks (by numeric id) have colliders that connect to their neighbors.
+        let connected = {
+            let blocks = blocks.registry();
+            let colliders = colliders.registry();
+            let mut connected = vec![];
+            for block in blocks.iter() {
+                let id = block.id() as usize;
+                if connected.len() <= id {
+                    connected.resize(id + 1, false);
+                }
+                connected[id] = matches!(
+                    colliders.from_id(block.unlocalized_name()).map(|x| &x.collider),
+                    Some(BlockColliderType::Connected(_))
+                );
+            }
+            connected
+        };
 
-    // Queue up any chunks that need their colliders generated
-    for ev in to_process.iter() {
-        if !todo.iter().any(|(c, se)| *c == ev.chunk && *se == ev.structure_entity) {
-            todo.push((ev.chunk, ev.structure_entity));
-        }
+        for ev in event_reader.read() {
+            todo.push(ev.chunk, ev.structure_entity);
 
-        // Need to recalculate every chunk's colliders in the case of connected colliders.
-        // This isn't super efficient, and in the future we should check if there are any connected
-        // blocks in neighborin chunks before doing this. Maybe cache that?
-
-        if let Ok(coord) = ev.chunk.neg_x()
-            && !todo.iter().any(|(c, se)| *c == coord && *se == ev.structure_entity)
-        {
-            todo.push((coord, ev.structure_entity));
-        }
-        if let Ok(coord) = ev.chunk.neg_y()
-            && !todo.iter().any(|(c, se)| *c == coord && *se == ev.structure_entity)
-        {
-            todo.push((coord, ev.structure_entity));
-        }
-        if let Ok(coord) = ev.chunk.neg_z()
-            && !todo.iter().any(|(c, se)| *c == coord && *se == ev.structure_entity)
-        {
-            todo.push((coord, ev.structure_entity));
-        }
-        let coord = ev.chunk.pos_x();
-        if !todo.iter().any(|(c, se)| *c == coord && *se == ev.structure_entity) {
-            todo.push((coord, ev.structure_entity));
-        }
-        let coord = ev.chunk.pos_y();
-        if !todo.iter().any(|(c, se)| *c == coord && *se == ev.structure_entity) {
-            todo.push((coord, ev.structure_entity));
-        }
-        let coord = ev.chunk.pos_z();
-        if !todo.iter().any(|(c, se)| *c == coord && *se == ev.structure_entity) {
-            todo.push((coord, ev.structure_entity));
+            // A neighbor's colliders only change with this chunk if it has connected colliders
+            // touching it, which planet terrain never does.
+            let Ok(structure) = structure_query.get(ev.structure_entity) else {
+                continue;
+            };
+            let unbound = UnboundChunkCoordinate::from(ev.chunk);
+            for dir in [
+                UnboundChunkBlockCoordinate::POS_X,
+                UnboundChunkBlockCoordinate::NEG_X,
+                UnboundChunkBlockCoordinate::POS_Y,
+                UnboundChunkBlockCoordinate::NEG_Y,
+                UnboundChunkBlockCoordinate::POS_Z,
+                UnboundChunkBlockCoordinate::NEG_Z,
+            ] {
+                let neighbor = UnboundChunkCoordinate::new(unbound.x + dir.x, unbound.y + dir.y, unbound.z + dir.z);
+                let Ok(neighbor) = ChunkCoordinate::try_from(neighbor) else {
+                    continue;
+                };
+                let Some(chunk) = structure.chunk_at(neighbor) else {
+                    continue;
+                };
+                let back = UnboundChunkBlockCoordinate::new(-dir.x, -dir.y, -dir.z);
+                if face_has_connected_colliders(chunk, back, &connected) {
+                    todo.push(neighbor, ev.structure_entity);
+                }
+            }
         }
     }
 
@@ -628,60 +564,67 @@ fn listen_for_new_physics_event(
         return;
     }
 
-    let task_spawn = AsyncComputeTaskPool::get();
+    let batch = todo.take_batch(MAX_CHUNKS_PER_COLLIDER_BATCH);
 
-    let moved_todo = std::mem::take(&mut todo.0)
+    // Each chunk is copied once, even if it's a neighbor of several chunks in the batch.
+    let mut copies: HashMap<(Entity, ChunkCoordinate), Option<Arc<Chunk>>> = HashMap::default();
+    let mut copy = |structure: &Structure, structure_entity: Entity, coord: UnboundChunkCoordinate| -> Option<Arc<Chunk>> {
+        let coord = ChunkCoordinate::try_from(coord).ok()?;
+        copies
+            .entry((structure_entity, coord))
+            .or_insert_with(|| structure.chunk_at(coord).map(|c| Arc::new(c.clone())))
+            .clone()
+    };
+
+    let moved_todo = batch
         .into_iter()
         .flat_map(|(chunk_coord, structure_entity)| {
             let structure = structure_query.get(structure_entity).ok()?;
-            let chunk = structure.chunk_at(chunk_coord)?;
             let chunk_entity = structure.chunk_entity(chunk_coord)?;
-
-            let neighbors = structure.chunk_neighbors(chunk_coord);
-
-            Some((
-                chunk_entity,
-                structure_entity,
-                chunk.clone(),
-                (
-                    neighbors.neg_x.cloned(),
-                    neighbors.pos_x.cloned(),
-                    neighbors.neg_y.cloned(),
-                    neighbors.pos_y.cloned(),
-                    neighbors.neg_z.cloned(),
-                    neighbors.pos_z.cloned(),
-                ),
-            ))
+            let u = UnboundChunkCoordinate::from(chunk_coord);
+            let chunk = copy(structure, structure_entity, u)?;
+            let neighbors = [
+                u.neg_x(),
+                u.pos_x(),
+                u.neg_y(),
+                u.pos_y(),
+                u.neg_z(),
+                u.pos_z(),
+            ]
+            .map(|n| copy(structure, structure_entity, n));
+            Some((chunk_entity, structure_entity, chunk, neighbors))
         })
         .collect::<Vec<_>>();
+
+    if moved_todo.is_empty() {
+        return;
+    }
 
     let blocks = blocks.clone();
     let colliders = colliders.clone();
 
-    let task = task_spawn.spawn(async move {
+    let task = AsyncComputeTaskPool::get().spawn(async move {
         let blocks = blocks.registry();
         let colliders = colliders.registry();
 
         moved_todo
             .into_par_iter()
-            .map(
-                |(chunk_entity, structure_entity, chunk, (neg_x, pos_x, neg_y, pos_y, neg_z, pos_z))| {
-                    let neighbors = ChunkNeighbors {
-                        neg_x: neg_x.as_ref(),
-                        pos_x: pos_x.as_ref(),
-                        neg_y: neg_y.as_ref(),
-                        pos_y: pos_y.as_ref(),
-                        neg_z: neg_z.as_ref(),
-                        pos_z: pos_z.as_ref(),
-                    };
+            .map(|(chunk_entity, structure_entity, chunk, [neg_x, pos_x, neg_y, pos_y, neg_z, pos_z])| {
+                let neighbors = ChunkNeighbors {
+                    neg_x: neg_x.as_deref(),
+                    pos_x: pos_x.as_deref(),
+                    neg_y: neg_y.as_deref(),
+                    pos_y: pos_y.as_deref(),
+                    neg_z: neg_z.as_deref(),
+                    pos_z: pos_z.as_deref(),
+                };
 
-                    GeneratingChunkCollidersResult {
-                        structure_entity,
-                        chunk_entity,
-                        colliders: generate_chunk_collider(neighbors, &chunk, &blocks, &colliders),
-                    }
-                },
-            )
+                GeneratingChunkCollidersResult {
+                    structure_entity,
+                    chunk_entity,
+                    colliders: generate_chunk_collider(neighbors, &chunk, &blocks, &colliders),
+                }
+            })
             .collect::<Vec<_>>()
     });
 
@@ -793,4 +736,82 @@ pub(super) fn register(app: &mut App) {
                 .chain()
                 .in_set(StructurePhysicsSet::StructurePhysicsLogic),
         );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Merges `mask` and checks the boxes cover exactly its blocks, each once. Returns the box count.
+    fn merge_and_check(mask: &[bool]) -> usize {
+        let mut work = mask.to_vec();
+        let boxes = merge_into_boxes(&mut work);
+        assert!(work.iter().all(|x| !x), "merging clears the mask");
+
+        let mut covered = vec![0u8; mask.len()];
+        for (center, half) in &boxes {
+            let min = (*center - *half + DIM as f32 / 2.0).round();
+            let max = (*center + *half + DIM as f32 / 2.0).round();
+            for z in min.z as usize..max.z as usize {
+                for y in min.y as usize..max.y as usize {
+                    for x in min.x as usize..max.x as usize {
+                        covered[mask_index(x, y, z)] += 1;
+                    }
+                }
+            }
+        }
+        for (i, (&want, &got)) in mask.iter().zip(&covered).enumerate() {
+            assert_eq!(got, want as u8, "block {i} covered {got} times");
+        }
+        boxes.len()
+    }
+
+    fn mask_from(f: impl Fn(usize, usize, usize) -> bool) -> Vec<bool> {
+        let mut mask = vec![false; DIM * DIM * DIM];
+        for z in 0..DIM {
+            for y in 0..DIM {
+                for x in 0..DIM {
+                    mask[mask_index(x, y, z)] = f(x, y, z);
+                }
+            }
+        }
+        mask
+    }
+
+    #[test]
+    fn a_full_chunk_is_one_box() {
+        let mask = mask_from(|_, _, _| true);
+        assert_eq!(merge_and_check(&mask), 1);
+        let (center, half) = merge_into_boxes(&mut mask.clone())[0];
+        assert_eq!(center, Vect::ZERO);
+        assert_eq!(half, Vect::splat(DIM as f32 / 2.0));
+    }
+
+    #[test]
+    fn an_empty_chunk_has_no_boxes() {
+        assert_eq!(merge_and_check(&mask_from(|_, _, _| false)), 0);
+    }
+
+    #[test]
+    fn a_flat_sea_is_one_box() {
+        // Water up to a level that isn't a power of two still makes one box.
+        assert_eq!(merge_and_check(&mask_from(|_, y, _| y < 13)), 1);
+    }
+
+    #[test]
+    fn bumpy_ground_needs_far_fewer_boxes_than_blocks() {
+        // Rolling terrain: the surface height changes every few blocks.
+        let height = |x: usize, z: usize| 10 + ((x as f32 * 0.4).sin() * 4.0 + (z as f32 * 0.3).cos() * 4.0) as usize;
+        let mask = mask_from(|x, y, z| y < height(x, z));
+        let blocks = mask.iter().filter(|x| **x).count();
+        let boxes = merge_and_check(&mask);
+        assert!(boxes * 20 < blocks, "{boxes} boxes for {blocks} blocks");
+    }
+
+    #[test]
+    fn scattered_blocks_are_covered_exactly() {
+        // A pseudo-random mask: the worst case, but still exact.
+        let mask = mask_from(|x, y, z| (x * 7 + y * 13 + z * 29 + x * y * z) % 5 < 2);
+        merge_and_check(&mask);
+    }
 }

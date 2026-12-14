@@ -12,6 +12,7 @@ use crate::{
 };
 
 use super::block_layers::BlockLayers;
+use crate::block::Block;
 
 /// A biome represents what blocks will be used to populate & decorate the generated terrain.
 ///
@@ -23,6 +24,62 @@ pub struct Biome {
     unlocalized_name: String,
     id: u16,
     block_layers: BlockLayers,
+    /// The blocks each tree species is made of here (indexed by [`TreeSpecies::index`]).
+    trees: [Option<TreeBlocks>; TreeSpecies::COUNT],
+}
+
+/// The kinds of trees terrain generation grows. Where they grow and their shapes are decided in
+/// `trees.wesl`; each biome decides which blocks they're made of, or that they don't grow there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TreeSpecies {
+    /// A short trunk with a round crown. Temperate, wet places.
+    Broadleaf,
+    /// A tall trunk with a tiered cone of leaves. Cold places.
+    Conifer,
+    /// A short column, no leaves. Hot, dry places.
+    Cactus,
+}
+
+impl TreeSpecies {
+    /// Number of species.
+    pub const COUNT: usize = 3;
+
+    /// The species with this number in the shaders (`SPECIES_*` in `trees.wesl`).
+    pub fn from_gpu(value: u32) -> Option<Self> {
+        match value {
+            1 => Some(Self::Broadleaf),
+            2 => Some(Self::Conifer),
+            3 => Some(Self::Cactus),
+            _ => None,
+        }
+    }
+
+    /// Index into per-species arrays.
+    pub fn index(self) -> usize {
+        match self {
+            Self::Broadleaf => 0,
+            Self::Conifer => 1,
+            Self::Cactus => 2,
+        }
+    }
+}
+
+/// A part of a tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TreePart {
+    /// The trunk.
+    Trunk,
+    /// The leaves.
+    Leaves,
+}
+
+/// The blocks a tree species is made of in a biome.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct TreeBlocks {
+    /// The trunk's block.
+    pub trunk: Block,
+    /// The leaves' block. Species without leaves never use this.
+    pub leaves: Block,
 }
 
 impl Biome {
@@ -32,12 +89,31 @@ impl Biome {
             unlocalized_name: unlocalized_name.into(),
             block_layers,
             id: 0,
+            trees: Default::default(),
         }
+    }
+
+    /// Lets `species` grow in this biome, made of these blocks.
+    pub fn with_tree(mut self, species: TreeSpecies, trunk: &Block, leaves: &Block) -> Self {
+        self.trees[species.index()] = Some(TreeBlocks {
+            trunk: trunk.clone(),
+            leaves: leaves.clone(),
+        });
+        self
     }
 
     /// Returns this biome's block layers that will be used to fill in the terrain
     pub fn block_layers(&self) -> &BlockLayers {
         &self.block_layers
+    }
+
+    /// The block for `part` of a `species` tree here, or `None` if the species doesn't grow here.
+    pub fn tree_block(&self, species: TreeSpecies, part: TreePart) -> Option<&Block> {
+        let blocks = self.trees[species.index()].as_ref()?;
+        Some(match part {
+            TreePart::Trunk => &blocks.trunk,
+            TreePart::Leaves => &blocks.leaves,
+        })
     }
 }
 
