@@ -161,8 +161,8 @@ pub fn map_command(seed: u64, sea_level: f32, max_height: f32, width: usize, out
             let w = texel.humidity as f32 / 100.0;
             let base = if texel.flags & flags::OCEAN != 0 { [30.0, 30.0, 60.0] } else { mix([215.0, 180.0, 110.0], [30.0, 140.0, 60.0], w) };
             humidity.set(x, y, base);
-            let params = [50.0 + h * 0.05, texel.humidity as f32, texel.temperature as f32];
-            biomes.set(x, y, crate::biomes::grass_color(params));
+            let params = [crate::biomes::biome_rules::elevation_for_height(h), texel.humidity as f32, texel.temperature as f32];
+            biomes.set(x, y, crate::biomes::grass_color(params, 0));
             let m = texel.mountain as f32 / 255.0;
             mountains.set(x, y, mix(height_color(h).map(|c| c * 0.4), [255.0, 80.0, 40.0], m));
         }

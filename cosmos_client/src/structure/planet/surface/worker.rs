@@ -58,6 +58,8 @@ pub struct SurfaceNode {
     pub water_radius: f32,
     /// The species of the tree canopy covering the column (`TreeSpecies::from_gpu`), or 0 for none.
     pub trees: f32,
+    /// The rare biome patch the column is in (see `BiomeRange::rare_patch`), or 0 for none.
+    pub rare_patch: f32,
 }
 
 #[derive(TypePath, Default)]

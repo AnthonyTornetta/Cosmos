@@ -92,11 +92,11 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     if patch_count == 0xffffffffu {
         // Never runs. Binding 5 (`columns`) is only used by voxel generation, but the patch
         // worker binds a placeholder there so the map can use the same binding numbers.
-        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0, 0.0);
+        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
-    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     let top = height_at_radius(uv.x, uv.y, sea_level + MAX_HEIGHT_ABOVE_SEA);
     let bottom = height_at_radius(uv.x, uv.y, max(sea_level - MAX_DEPTH_BELOW_SEA, 1.0));
@@ -170,7 +170,7 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     if height > 0.0 && surface.water_radius <= height {
         let column = vec2<i32>(floor(uv / patch_params.region.z));
         let hash = tree_hash(param.terrain_seed, face, column);
-        let trees = biome_trees(param, biome_point(surface.temperature, surface.humidity, surface.elevation), tree_random(hash, 8u));
+        let trees = biome_trees(param, biome_point(surface.temperature, surface.humidity, surface.elevation, surface.rare_patch), tree_random(hash, 8u));
         let species = u32(trees.x);
         let position = from_face_space(vec3(uv, sign * height), axis);
         let cover = canopy_cover(species, trees.y * woods(position, param.terrain_seed));

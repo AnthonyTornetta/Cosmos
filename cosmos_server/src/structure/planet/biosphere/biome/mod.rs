@@ -12,6 +12,7 @@ use cosmos_core::{
 
 use super::BiosphereMarkerComponent;
 
+pub mod beach;
 pub mod desert;
 pub mod ice;
 pub mod molten;
@@ -81,6 +82,7 @@ pub(super) fn register(app: &mut App) {
     desert::register(app);
     plains::register(app);
     ocean::register(app);
+    beach::register(app);
     mountain::register(app);
     snowy_peaks::register(app);
 }

@@ -82,6 +82,7 @@ pub struct SurfaceNode {
     pub elevation: f32,
     pub water_radius: f32,
     pub trees: f32,
+    pub rare_patch: f32,
 }
 
 #[repr(C)]

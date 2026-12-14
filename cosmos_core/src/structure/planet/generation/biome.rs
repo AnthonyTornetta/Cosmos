@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    biome_rules::{self, BiomeRule},
+    biome_rules::{self, BiomeRule, elevation_for_height},
     block_layers::BlockLayers,
 };
 use crate::block::Block;
@@ -232,6 +232,9 @@ pub struct BiomeRange {
     pub humidity: Range<f32>,
     /// Temperatures (0 to 100) this biome can generate at.
     pub temperature: Range<f32>,
+    /// 0 for a common biome. Otherwise this biome only generates in rare patches of this kind
+    /// (1 to 7), where it takes priority over common biomes.
+    pub rare_patch: u8,
 }
 
 impl BiomeRange {
@@ -240,7 +243,29 @@ impl BiomeRange {
         elevation: 0.0..101.0,
         humidity: 0.0..101.0,
         temperature: 0.0..101.0,
+        rare_patch: 0,
     };
+
+    /// Limits the heights (blocks above sea level, negative below it) this biome can generate at.
+    /// Use infinities for no limit.
+    pub fn height(self, range: Range<f32>) -> Self {
+        // The top elevation (100) is inside a range that reaches it.
+        let end = elevation_for_height(range.end);
+        self.elevation(elevation_for_height(range.start)..if end >= 100.0 { 101.0 } else { end })
+    }
+
+    /// Makes this a rare biome that only generates in patches of kind `patch` (1 to 7), where it
+    /// takes priority over the common biomes.
+    pub fn rare_patch(mut self, patch: u8) -> Self {
+        assert!((1..=7).contains(&patch), "Rare patches are 1 to 7, not {patch}");
+        self.rare_patch = patch;
+        self
+    }
+
+    /// Whether whole-number `params` ((elevation, humidity, temperature)) are inside this range.
+    fn contains(&self, params: [f32; 3]) -> bool {
+        self.elevation.contains(&params[0]) && self.humidity.contains(&params[1]) && self.temperature.contains(&params[2])
+    }
 
     /// Limits the elevations (0 to 100, 50 is sea level) this biome can generate at.
     pub fn elevation(mut self, range: Range<f32>) -> Self {
@@ -266,6 +291,7 @@ fn rule_for(ideal: Vec3, range: &BiomeRange) -> BiomeRule {
     BiomeRule {
         ideal: ideal.to_array(),
         range: [range.elevation.clone(), range.humidity.clone(), range.temperature.clone()].map(|r| [r.start, r.end]),
+        rare_patch: range.rare_patch,
         tree_density: 0.0,
         trees: vec![],
     }
@@ -301,7 +327,7 @@ impl BiosphereBiomesRegistry {
             for here_humidity in 0..LOOKUP_TABLE_PRECISION {
                 for here_temperature in 0..LOOKUP_TABLE_PRECISION {
                     let pos = [here_elevation as f32, here_humidity as f32, here_temperature as f32];
-                    let Some((best, in_range)) = biome_rules::pick_biome(&rules, pos) else {
+                    let Some((best, in_range)) = biome_rules::pick_biome(&rules, pos, 0) else {
                         panic!("Biome registry has no biomes - every biosphere must have at least one biome attached!");
                     };
                     if !in_range {
@@ -362,7 +388,9 @@ impl BiosphereBiomesRegistry {
     ///
     /// # Panics
     /// If the params values are outside the range of `[0.0, 100)`, if there was an error getting the RwLock, or if [`construct_lookup_table`] wasn't called yet (run before [`GameState::PostLoading`]` ends)
-    pub fn ideal_biome_index_for(&self, params: BiomeParameters) -> usize {
+    ///
+    /// `patch` is the rare patch the parameters are in (0 for none, see [`BiomeRange::rare_patch`]).
+    pub fn ideal_biome_index_for(&self, params: BiomeParameters, patch: u8) -> usize {
         debug_assert!(
             params.ideal_elevation >= 0.0 && params.ideal_elevation <= 100.0,
             "Bad elevation: {}",
@@ -379,15 +407,28 @@ impl BiosphereBiomesRegistry {
             params.ideal_temperature
         );
 
-        let lookup_idx = flatten(
+        let (e, h, t) = (
             params.ideal_elevation as usize,
             params.ideal_humidity as usize,
             params.ideal_temperature as usize,
-            LOOKUP_TABLE_PRECISION,
-            LOOKUP_TABLE_PRECISION,
         );
 
-        self.lookup_table[lookup_idx] as usize
+        if patch != 0 {
+            // Rare biomes aren't in the table: there are few, so check them directly, the way
+            // `biome_rules::pick_biome` does.
+            let p = [e as f32, h as f32, t as f32];
+            let rare = self
+                .todo_biomes
+                .iter()
+                .filter(|(_, range, _)| range.rare_patch == patch && range.contains(p))
+                .map(|(ideal, _, idx)| (Vec3::from_array(p).distance_squared(*ideal), *idx))
+                .reduce(|best, next| if next.0 < best.0 { next } else { best });
+            if let Some((_, idx)) = rare {
+                return idx;
+            }
+        }
+
+        self.lookup_table[flatten(e, h, t, LOOKUP_TABLE_PRECISION, LOOKUP_TABLE_PRECISION)] as usize
     }
 
     #[inline]
@@ -400,11 +441,26 @@ impl BiosphereBiomesRegistry {
     ///
     /// # Panics
     /// If the params values are outside the range of `[0.0, 100)`, if there was an error getting the RwLock, or if [`construct_lookup_table`] wasn't called yet (run before [`GameState::PostLoading`]` ends)
-    pub fn ideal_biome_for<'a>(&self, params: BiomeParameters, biome_registry: &'a Registry<Biome>) -> &'a Biome {
-        let lookup_idx = self.ideal_biome_index_for(params);
+    ///
+    /// `patch` is the rare patch the parameters are in (0 for none, see [`BiomeRange::rare_patch`]).
+    pub fn ideal_biome_for<'a>(&self, params: BiomeParameters, patch: u8, biome_registry: &'a Registry<Biome>) -> &'a Biome {
+        let lookup_idx = self.ideal_biome_index_for(params, patch);
 
         biome_registry.from_numeric_id(self.biome_from_index(lookup_idx))
     }
+}
+
+/// The biome parameters and rare patch packed into `TerrainData::data` by `pack_biome_parameters`
+/// (`generation_utils.wesl`): elevation, humidity and temperature in the low 7 bits of bytes 0, 1
+/// and 2, and the rare patch in their top bits.
+pub fn unpack_biome(data: u32) -> (BiomeParameters, u8) {
+    let params = BiomeParameters {
+        ideal_elevation: (data & 0x7F) as f32,
+        ideal_humidity: ((data >> 8) & 0x7F) as f32,
+        ideal_temperature: ((data >> 16) & 0x7F) as f32,
+    };
+    let patch = ((data >> 7) & 1) | ((data >> 14) & 2) | ((data >> 21) & 4);
+    (params, patch as u8)
 }
 
 pub(super) fn register(app: &mut App) {
@@ -433,7 +489,7 @@ mod tests {
     }
 
     fn biome_at(registry: &BiosphereBiomesRegistry, elevation: f32, humidity: f32, temperature: f32) -> u16 {
-        registry.biome_from_index(registry.ideal_biome_index_for(params(elevation, humidity, temperature)))
+        registry.biome_from_index(registry.ideal_biome_index_for(params(elevation, humidity, temperature), 0))
     }
 
     #[test]
@@ -460,6 +516,31 @@ mod tests {
         assert_eq!(biome_at(&registry, 70.0, 50.0, 29.0), 1);
         assert_eq!(biome_at(&registry, 70.0, 50.0, 31.0), 0);
         assert_eq!(biome_at(&registry, 70.0, 50.0, 80.0), 0);
+    }
+
+    #[test]
+    fn rare_biomes_only_generate_in_their_patch() {
+        let mut registry = BiosphereBiomesRegistry::new("test:biosphere");
+        registry.register(&biome(0), params(50.0, 50.0, 50.0), BiomeRange::ANY);
+        registry.register(&biome(1), params(50.0, 50.0, 50.0), BiomeRange::ANY.temperature(0.0..60.0).rare_patch(3));
+        registry.construct_lookup_table();
+
+        let at = |temperature: f32, patch: u8| {
+            registry.biome_from_index(registry.ideal_biome_index_for(params(50.0, 50.0, temperature), patch))
+        };
+        assert_eq!(at(40.0, 0), 0);
+        assert_eq!(at(40.0, 2), 0);
+        assert_eq!(at(40.0, 3), 1);
+        assert_eq!(at(70.0, 3), 0);
+    }
+
+    #[test]
+    fn unpacks_what_the_shaders_pack() {
+        // pack_biome_parameters(temperature 99, humidity 12, elevation 100, patch 5).
+        let data = (99 << 16) | (12 << 8) | 100 | (1 << 7) | (1 << 23) | (1 << 25);
+        let (params, patch) = unpack_biome(data);
+        assert_eq!((params.ideal_elevation, params.ideal_humidity, params.ideal_temperature), (100.0, 12.0, 99.0));
+        assert_eq!(patch, 5);
     }
 
     #[test]

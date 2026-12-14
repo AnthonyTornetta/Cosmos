@@ -16,7 +16,7 @@ use cosmos_core::{
         planet::{
             Planet,
             generation::{
-                biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                biome::{Biome, unpack_biome, BiosphereBiomesRegistry},
                 planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{
                     BiosphereShaderWorker, ChunkData, ChunkDataSlice, GenerationParams, GpuPermutationTable, N_CHUNKS, PlanetTerrainSeed,
@@ -101,14 +101,6 @@ fn read_gpu_data(
     }
 }
 
-/// The biome parameters packed in `TerrainData::data`: `temperature << 16 | humidity << 8 | elevation`.
-fn biome_parameters(data: u32) -> BiomeParameters {
-    BiomeParameters {
-        ideal_elevation: (data & 0xFF) as f32,
-        ideal_humidity: ((data >> 8) & 0xFF) as f32,
-        ideal_temperature: ((data >> 16) & 0xFF) as f32,
-    }
-}
 
 pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
     mut ev_reader: MessageMutator<DoneGeneratingChunkMessage>,
@@ -160,7 +152,8 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                     let value = chunk_data[idx];
 
                     if value.depth >= 0 {
-                        let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), &biome_registry);
+                        let (params, patch) = unpack_biome(value.data);
+                        let ideal_biome = biosphere_biomes.ideal_biome_for(params, patch, &biome_registry);
 
                         let biome_id = ideal_biome.id();
                         // biome_ids[idx] = biome_id;
@@ -180,7 +173,8 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                             face.into(),
                         );
                     } else if let Some((species, part)) = value.tree_part() {
-                        let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), &biome_registry);
+                        let (params, patch) = unpack_biome(value.data);
+                        let ideal_biome = biosphere_biomes.ideal_biome_for(params, patch, &biome_registry);
                         if let Some(block) = ideal_biome.tree_block(species, part) {
                             included_biomes.insert(ideal_biome.id());
                             let block_relative_coord = needs_generated_chunk.chunk_pos + Vec3::new(x as f32, y as f32, z as f32);

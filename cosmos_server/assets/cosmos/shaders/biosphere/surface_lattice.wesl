@@ -42,6 +42,8 @@ struct SurfaceNode {
     /// Only used by surface patches: the species of the tree canopy covering the column (see
     /// `trees.wesl`), or 0 for none.
     trees: f32,
+    /// The rare biome patch this direction is in (see `rare_patch_at` in `terrain.wesl`), 0 for none.
+    rare_patch: f32,
 }
 
 @group(0) @binding(5) var<storage, read_write> columns: array<SurfaceNode>;
@@ -221,6 +223,8 @@ fn mix_nodes(a: SurfaceNode, b: SurfaceNode, t: f32) -> SurfaceNode {
         mix(a.elevation, b.elevation, t),
         mix(a.water_radius, b.water_radius, t),
         0.0,
+        // A kind of patch, so not blended: the nearer node's.
+        select(a.rare_patch, b.rare_patch, t >= 0.5),
     );
 }
 
@@ -232,7 +236,7 @@ fn sample_surface(param: GenerationParams, chunk: u32, p: vec3<f32>) -> SurfaceN
     let footprint = face_footprint(param, face);
     if !footprint.valid {
         // Unreachable for points inside the chunk. Treat as air rather than reading another chunk's data.
-        return SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        return SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
     let f = face_coords(p, face) / footprint.spacing - vec2<f32>(footprint.origin);

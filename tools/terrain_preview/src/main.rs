@@ -288,12 +288,26 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     let water: Vec<f32> = nodes.iter().map(|n| n.water_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
     print_steps(&heights, &water, res as usize, span_blocks);
-    let biome_colors = (args.get("biomes", 0) != 0).then(|| {
+    let patches = args.get("patches", 0) != 0;
+    let biome_colors = (args.get("biomes", 0) != 0 || patches).then(|| {
         nodes
             .iter()
-            .map(|n| biomes::grass_color([n.elevation, n.humidity, n.temperature]))
+            .map(|n| {
+                if patches && n.rare_patch > 0.0 && n.surface_radius > planet.sea_level {
+                    biomes::patch_color(n.rare_patch as u8)
+                } else {
+                    biomes::grass_color([n.elevation, n.humidity, n.temperature], n.rare_patch as u8)
+                }
+            })
             .collect::<Vec<_>>()
     });
+    let land = nodes.iter().filter(|n| n.surface_radius > planet.sea_level).count().max(1);
+    for kind in 1..=7u8 {
+        let count = nodes.iter().filter(|n| n.surface_radius > planet.sea_level && n.rare_patch as u8 == kind).count();
+        if count > 0 {
+            println!("rare patch {kind}: {:.1}% of land", 100.0 * count as f32 / land as f32);
+        }
+    }
     let image = render::patch(
         &heights,
         &water,
@@ -311,7 +325,13 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         planet.name(),
         args.str("face", "+y").replace('+', "p").replace('-', "n"),
         span_blocks,
-        if biome_colors.is_some() { "_biomes" } else { "" }
+        if patches {
+            "_patches"
+        } else if biome_colors.is_some() {
+            "_biomes"
+        } else {
+            ""
+        }
     ));
     image.save(&path);
     println!("Wrote {}", path.display());

@@ -109,7 +109,7 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
             // can turn onto the next face before the sea's surface does.
             let on_face = if wet { water_height >= edge } else { height > 0.0 && height >= edge };
             // Ground that never reaches this face is somewhere past the edge's diagonal.
-            let land_top = if height > 0.0 {
+            let mut land_top = if height > 0.0 {
                 quantize(height, cell, positive)
             } else {
                 quantize(edge, cell, positive) - cell
@@ -117,7 +117,14 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
 
             let mut top = land_top;
             if wet {
-                top = top.max(quantize(water_height, cell, positive));
+                let water_top = quantize(water_height, cell, positive);
+                // Water shallower than a cell would round to the ground's cell, and the ground
+                // under it would show. From afar shallow water looks like water, so it takes the
+                // top cell and the ground starts a cell lower.
+                if water_top <= land_top {
+                    land_top -= cell;
+                }
+                top = top.max(water_top);
             }
             let center_uv = [uv[0] + cell / 2.0, uv[1] + cell / 2.0];
             let covered = in_coverage(face_point(key.face, center_uv, top - cell / 2.0), context.voxel_coverage);
@@ -247,6 +254,7 @@ mod tests {
                     elevation: 50.0,
                     water_radius: height_at_radius(uv, SEA),
                     trees: 0.0,
+                    rare_patch: 0.0,
                 }
             })
             .collect()
@@ -318,6 +326,28 @@ mod tests {
         let result = build_patch_faces(key, &flat(key, SEA - 50.0), &context(&[]));
         let up = face_point(2, [0.0, 0.0], 1.0);
         assert!(result.faces.iter().filter(|f| f.direction == up).all(|f| f.block == FaceBlock::Water));
+    }
+
+    #[test]
+    fn shallow_water_shows_as_water_even_in_big_cells() {
+        // Coarse patches have cells far deeper than a shore's water. Columns all over the face,
+        // where sea level and the sea floor fall in the same cell, still show water on top.
+        let up = face_point(2, [0.0, 0.0], 1.0);
+        let mut checked = 0;
+        for level in 1..=3 {
+            for x in 0..1 << level {
+                for y in 0..1 << level {
+                    let key = NodeKey { face: 2, level, x, y };
+                    let result = build_patch_faces(key, &flat(key, SEA - 3.0), &context(&[]));
+                    // Patches past the cube edge have nothing on this face.
+                    for f in result.faces.iter().filter(|f| f.direction == up) {
+                        assert_eq!(f.block, FaceBlock::Water, "level {level} ({x}, {y})");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000);
     }
 
     #[test]

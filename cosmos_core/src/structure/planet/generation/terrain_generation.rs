@@ -39,8 +39,8 @@ pub const TREE_GRID: usize = 42;
 /// Number of tree anchors reserved for all chunks generated in one GPU call. They're stored in the
 /// `columns` buffer after the surface lattices, and evaluated by the lattice pass.
 pub const TREE_ANCHOR_DIMS: usize = TREE_GRID * TREE_GRID * 6 * N_CHUNKS as usize;
-/// Bytes per surface lattice node (`SurfaceNode` in the shader: six `f32`s).
-const SURFACE_LATTICE_NODE_SIZE: usize = 6 * size_of::<f32>();
+/// Bytes per surface lattice node (`SurfaceNode` in the shader: seven `f32`s).
+const SURFACE_LATTICE_NODE_SIZE: usize = 7 * size_of::<f32>();
 
 #[derive(Default, Debug, ShaderType, Pod, Zeroable, Clone, Copy)]
 #[repr(C)]
