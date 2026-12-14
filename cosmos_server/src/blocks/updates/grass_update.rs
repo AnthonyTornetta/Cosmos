@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 use cosmos_core::{
-    block::{Block, block_events::BlockMessagesSet, block_update::BlockUpdate},
+    block::{Block, block_events::BlockMessagesSet, block_update::BlockUpdate, blocks::PLANTS},
     events::block_events::{BlockChangedMessage, BlockChangedReason},
     registry::{Registry, identifiable::Identifiable},
     state::GameState,
@@ -25,7 +25,7 @@ fn monitor_grass_updated(
 
         let block = ev.block().block(&structure, &blocks);
 
-        if block.unlocalized_name() == "cosmos:short_grass" {
+        if PLANTS.contains(&block.unlocalized_name()) {
             let block_up = ev.block().block_up(&structure);
             let down_coord = block_up.face_pointing_pos_y.inverse().direction().to_coordinates() + ev.block().coords();
 
