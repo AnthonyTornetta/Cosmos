@@ -9,6 +9,7 @@
 
 import package::cosmos::shaders::biosphere::generation_utils::{
     GenerationParams,
+    biome_point,
     lp_radius,
 };
 
@@ -18,10 +19,9 @@ import package::cosmos::shaders::biosphere::planet_map::{
 
 import package::cosmos::shaders::biosphere::trees::{
     canopy_cover,
-    tree_density,
     tree_hash,
     tree_random,
-    tree_species,
+    woods,
 };
 
 import package::cosmos::shaders::biosphere::surface_lattice::{
@@ -34,6 +34,10 @@ import package::cosmos::shaders::biosphere::surface_lattice::{
 };
 
 // generate_imports
+
+// The biosphere's biomes and the trees they grow (see `biome_rules.rs`), as
+// `biome_trees(param, biome_point, r) -> vec2(species, density)`.
+// generate_biome_rules
 
 /// Must match `PATCH_NODES` and `MAX_PATCHES` in `cosmos_client/src/structure/planet/surface/worker.rs`.
 const PATCH_NODES: u32 = 34;
@@ -164,11 +168,13 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     // there) get a canopy instead. Which ones is random but fixed for each column.
     surface.trees = 0.0;
     if height > 0.0 && surface.water_radius <= height {
-        let species = tree_species(surface.temperature, surface.humidity);
-        let position = from_face_space(vec3(uv, sign * height), axis);
-        let cover = canopy_cover(species, tree_density(species, surface.humidity, position, param.terrain_seed));
         let column = vec2<i32>(floor(uv / patch_params.region.z));
-        if tree_random(tree_hash(param.terrain_seed, face, column), 7u) < cover {
+        let hash = tree_hash(param.terrain_seed, face, column);
+        let trees = biome_trees(param, biome_point(surface.temperature, surface.humidity, surface.elevation), tree_random(hash, 8u));
+        let species = u32(trees.x);
+        let position = from_face_space(vec3(uv, sign * height), axis);
+        let cover = canopy_cover(species, trees.y * woods(position, param.terrain_seed));
+        if tree_random(hash, 7u) < cover {
             surface.trees = f32(species);
         }
     }

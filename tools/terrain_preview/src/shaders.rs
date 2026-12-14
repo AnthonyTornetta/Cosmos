@@ -121,18 +121,35 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
         .collect();
     biospheres.sort();
 
+    // Only the grass biosphere's biomes are copied here; the others grow no trees in previews.
+    let rules: Vec<(u32, Vec<_>)> = biospheres
+        .iter()
+        .enumerate()
+        .map(|(id, name)| {
+            let rules = if name == "grass" {
+                crate::biomes::grass().into_iter().map(|(rule, _)| rule).collect()
+            } else {
+                vec![]
+            };
+            (id as u32, rules)
+        })
+        .collect();
+    let biome_rules = crate::biomes::biome_rules::biospheres_wgsl(&rules);
+
     let main_text = fs::read_to_string(biosphere_root.join("main.wesl")).unwrap();
     let (imports, switch) = biosphere_switch(&biospheres, "surface");
     let game_main = main_text
         .replace("// generate_imports", &imports)
-        .replace("// generate_biosphere_switch", &switch);
+        .replace("// generate_biosphere_switch", &switch)
+        .replace("// generate_biome_rules", &biome_rules);
     fs::write(root.join("game_main.wesl"), game_main).unwrap();
 
     let patches_text = fs::read_to_string(biosphere_root.join("surface_patches.wesl")).unwrap();
     let (imports, switch) = biosphere_switch(&biospheres, "surface");
     let game_patches = patches_text
         .replace("// generate_imports", &imports)
-        .replace("// generate_biosphere_switch", &switch);
+        .replace("// generate_biosphere_switch", &switch)
+        .replace("// generate_biome_rules", &biome_rules);
     fs::write(root.join("game_patches.wesl"), game_patches).unwrap();
 
     let (imports, switch) = biosphere_switch(&biospheres, "preview[idx]");

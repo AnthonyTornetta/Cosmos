@@ -23,7 +23,8 @@ fn register_biome(mut registry: ResMut<Registry<Biome>>, block_registry: Res<Reg
                 .expect("Stone missing"),
         )
         // Cacti have no leaves.
-        .with_tree(TreeSpecies::Cactus, cactus, cactus),
+        .with_tree(TreeSpecies::Cactus, cactus, cactus, 1.0)
+        .with_tree_density(0.1),
     );
 }
 

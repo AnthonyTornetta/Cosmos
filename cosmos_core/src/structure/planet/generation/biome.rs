@@ -11,7 +11,10 @@ use crate::{
     utils::array_utils::flatten,
 };
 
-use super::block_layers::BlockLayers;
+use super::{
+    biome_rules::{self, BiomeRule},
+    block_layers::BlockLayers,
+};
 use crate::block::Block;
 
 /// A biome represents what blocks will be used to populate & decorate the generated terrain.
@@ -26,6 +29,8 @@ pub struct Biome {
     block_layers: BlockLayers,
     /// The blocks each tree species is made of here (indexed by [`TreeSpecies::index`]).
     trees: [Option<TreeBlocks>; TreeSpecies::COUNT],
+    /// The most of its tree cells this biome fills with trees, 0 to 1.
+    tree_density: f32,
 }
 
 /// The kinds of trees terrain generation grows. Where they grow and their shapes are decided in
@@ -54,6 +59,14 @@ impl TreeSpecies {
         }
     }
 
+    /// The species' number in the shaders (`SPECIES_*` in `trees.wesl`).
+    pub fn to_gpu(self) -> u32 {
+        self.index() as u32 + 1
+    }
+
+    /// Every species.
+    pub const ALL: [Self; Self::COUNT] = [Self::Broadleaf, Self::Conifer, Self::Cactus];
+
     /// Index into per-species arrays.
     pub fn index(self) -> usize {
         match self {
@@ -80,6 +93,8 @@ pub struct TreeBlocks {
     pub trunk: Block,
     /// The leaves' block. Species without leaves never use this.
     pub leaves: Block,
+    /// How often this species grows here, relative to the biome's other species.
+    pub weight: f32,
 }
 
 impl Biome {
@@ -90,15 +105,27 @@ impl Biome {
             block_layers,
             id: 0,
             trees: Default::default(),
+            tree_density: 0.0,
         }
     }
 
-    /// Lets `species` grow in this biome, made of these blocks.
-    pub fn with_tree(mut self, species: TreeSpecies, trunk: &Block, leaves: &Block) -> Self {
+    /// Lets `species` grow in this biome, made of these blocks. `weight` is how often it grows
+    /// relative to the biome's other species.
+    ///
+    /// Trees only grow if [`Self::with_tree_density`] is set too.
+    pub fn with_tree(mut self, species: TreeSpecies, trunk: &Block, leaves: &Block, weight: f32) -> Self {
         self.trees[species.index()] = Some(TreeBlocks {
             trunk: trunk.clone(),
             leaves: leaves.clone(),
+            weight,
         });
+        self
+    }
+
+    /// The most of its tree cells (one per 7x7 blocks) this biome fills with trees, 0 to 1. Noise
+    /// thins it into woods and clearings.
+    pub fn with_tree_density(mut self, density: f32) -> Self {
+        self.tree_density = density;
         self
     }
 
@@ -232,10 +259,15 @@ impl BiomeRange {
         self.temperature = range;
         self
     }
+}
 
-    /// Whether `params` ((elevation, humidity, temperature)) are inside this range.
-    fn contains(&self, params: Vec3) -> bool {
-        self.elevation.contains(&params.x) && self.humidity.contains(&params.y) && self.temperature.contains(&params.z)
+/// A [`BiomeRule`] without trees.
+fn rule_for(ideal: Vec3, range: &BiomeRange) -> BiomeRule {
+    BiomeRule {
+        ideal: ideal.to_array(),
+        range: [range.elevation.clone(), range.humidity.clone(), range.temperature.clone()].map(|r| [r.start, r.end]),
+        tree_density: 0.0,
+        trees: vec![],
     }
 }
 
@@ -264,25 +296,17 @@ impl BiosphereBiomesRegistry {
     /// Parameters outside every biome's [`BiomeRange`] get the biome with the nearest ideal parameters.
     pub fn construct_lookup_table(&mut self) {
         let mut uncovered = 0;
+        let rules: Vec<BiomeRule> = self.todo_biomes.iter().map(|(ideal, range, _)| rule_for(*ideal, range)).collect();
         for here_elevation in 0..LOOKUP_TABLE_PRECISION {
             for here_humidity in 0..LOOKUP_TABLE_PRECISION {
                 for here_temperature in 0..LOOKUP_TABLE_PRECISION {
-                    let pos = Vec3::new(here_elevation as f32, here_humidity as f32, here_temperature as f32);
-                    let nearest = |in_range_only: bool| {
-                        self.todo_biomes
-                            .iter()
-                            .filter(|(_, range, _)| !in_range_only || range.contains(pos))
-                            .map(|(params, _, idx)| (pos.distance_squared(*params), *idx))
-                            .min_by(|a, b| a.0.total_cmp(&b.0))
-                    };
-
-                    let best_biome = nearest(true).or_else(|| {
-                        uncovered += 1;
-                        nearest(false)
-                    });
-                    let Some(best_biome) = best_biome else {
+                    let pos = [here_elevation as f32, here_humidity as f32, here_temperature as f32];
+                    let Some((best, in_range)) = biome_rules::pick_biome(&rules, pos) else {
                         panic!("Biome registry has no biomes - every biosphere must have at least one biome attached!");
                     };
+                    if !in_range {
+                        uncovered += 1;
+                    }
 
                     self.lookup_table[flatten(
                         here_elevation,
@@ -290,7 +314,7 @@ impl BiosphereBiomesRegistry {
                         here_temperature,
                         LOOKUP_TABLE_PRECISION,
                         LOOKUP_TABLE_PRECISION,
-                    )] = best_biome.1 as u8;
+                    )] = self.todo_biomes[best].2 as u8;
                 }
             }
         }
@@ -301,6 +325,25 @@ impl BiosphereBiomesRegistry {
                 self.unlocalized_name
             );
         }
+    }
+
+    /// How this biosphere picks its biomes and their trees, for [`biome_rules::rules_wgsl`].
+    ///
+    /// Biome indices match [`Self::biome_from_index`].
+    pub fn biome_rules(&self, biomes: &Registry<Biome>) -> Vec<BiomeRule> {
+        self.todo_biomes
+            .iter()
+            .map(|(ideal, range, idx)| {
+                let mut rule = rule_for(*ideal, range);
+                let biome = biomes.from_numeric_id(self.biomes[*idx]);
+                rule.tree_density = biome.tree_density;
+                rule.trees = TreeSpecies::ALL
+                    .iter()
+                    .filter_map(|species| Some((species.to_gpu(), biome.trees[species.index()].as_ref()?.weight)))
+                    .collect();
+                rule
+            })
+            .collect()
     }
 
     /// Links a biome with this biosphere: it generates within `range`, where its `params` are the

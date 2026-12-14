@@ -147,6 +147,13 @@ fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32
     return (temperature_u32 << 16) | (humidity_u32 << 8) | elevation_u32;
 }
 
+/// The whole-number (elevation, humidity, temperature) the CPU picks a biome for, from the same
+/// parameters given to `pack_biome_parameters`. The GPU picks biomes from these too, so both agree.
+fn biome_point(temperature: f32, humidity: f32, elevation_percent: f32) -> vec3<f32> {
+    let packed = pack_biome_parameters(temperature, humidity, elevation_percent);
+    return vec3(f32(packed & 0xffu), f32((packed >> 8u) & 0xffu), f32((packed >> 16u) & 0xffu));
+}
+
 // Nosie functions
 
 // Stolen from: https://github.com/Mapet13/opensimplex_noise_rust/blob/master/src/open_simplex_noise_3d.rs#L40

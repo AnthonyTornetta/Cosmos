@@ -3,6 +3,7 @@
 use bevy::prelude::App;
 
 pub mod biome;
+pub mod biome_rules;
 pub mod block_layers;
 pub mod planet_map;
 pub mod terrain_generation;

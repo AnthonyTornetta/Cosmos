@@ -3,6 +3,7 @@
 //! The shaders are compiled straight from `cosmos_server/assets/cosmos/shaders/biosphere`, so a
 //! preview always reflects the current shader code. See `README.md` for usage.
 
+mod biomes;
 mod gpu;
 mod map;
 mod render;
@@ -290,7 +291,7 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     let biome_colors = (args.get("biomes", 0) != 0).then(|| {
         nodes
             .iter()
-            .map(|n| map::grass_biome_color([n.elevation, n.humidity, n.temperature]))
+            .map(|n| biomes::grass_color([n.elevation, n.humidity, n.temperature]))
             .collect::<Vec<_>>()
     });
     let image = render::patch(

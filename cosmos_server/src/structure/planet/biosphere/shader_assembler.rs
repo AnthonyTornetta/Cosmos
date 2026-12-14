@@ -6,8 +6,16 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use cosmos_core::{
     registry::{Registry, identifiable::Identifiable},
     state::GameState,
-    structure::planet::biosphere::Biosphere,
+    structure::planet::{
+        biosphere::Biosphere,
+        generation::{
+            biome::{Biome, BiosphereBiomesRegistry},
+            biome_rules,
+        },
+    },
 };
+
+use super::biome::RegisterBiomesSet;
 
 #[derive(Debug, Resource, Default)]
 /// Contains every shader loaded with its path and contents to send to clients
@@ -23,7 +31,12 @@ const TEMPLATES: [(&str, &str, &str); 2] = [
     ("cosmos/shaders/biosphere/surface_patches.wesl", "surface_patches.wesl", "surface"),
 ];
 
-fn assemble_shaders(mut commands: Commands, registered_biospheres: Res<Registry<Biosphere>>) {
+fn assemble_shaders(
+    mut commands: Commands,
+    registered_biospheres: Res<Registry<Biosphere>>,
+    biosphere_biomes: Res<Registry<BiosphereBiomesRegistry>>,
+    biomes: Res<Registry<Biome>>,
+) {
     let mut import_text = String::new();
     // (numeric id) for each biosphere, in registry order.
     let mut biosphere_ids = Vec::new();
@@ -31,6 +44,8 @@ fn assemble_shaders(mut commands: Commands, registered_biospheres: Res<Registry<
     let mut cached_shaders = CachedShaders::default();
 
     let mut biospheres_to_find = HashSet::default();
+    // (numeric id, how its biomes are picked) for each biosphere.
+    let mut biome_rules = Vec::new();
 
     for biosphere in registered_biospheres.iter() {
         let num = biosphere.id();
@@ -48,7 +63,13 @@ fn assemble_shaders(mut commands: Commands, registered_biospheres: Res<Registry<
         ));
         biospheres_to_find.insert(shader_path);
         biosphere_ids.push(num);
+
+        match biosphere_biomes.from_id(unlocalized_name) {
+            Some(registry) => biome_rules.push((num as u32, registry.biome_rules(&biomes))),
+            None => warn!("Biosphere {unlocalized_name} has no biomes registered; it won't grow trees."),
+        }
     }
+    let biome_rules_text = biome_rules::biospheres_wgsl(&biome_rules);
 
     let biosphere_switch = |assign_to: &str| {
         let mut text = String::from("switch param.biosphere_id.x {\n");
@@ -88,7 +109,8 @@ fn assemble_shaders(mut commands: Commands, registered_biospheres: Res<Registry<
         let text = fs::read_to_string(format!("assets/{template_path}"))
             .unwrap_or_else(|e| panic!("Missing {template_path} for biosphere generation: {e:?}"))
             .replace("// generate_biosphere_switch", &biosphere_switch(assign_to))
-            .replace("// generate_imports", &import_text);
+            .replace("// generate_imports", &import_text)
+            .replace("// generate_biome_rules", &biome_rules_text);
 
         fs::write(format!("assets/temp/shaders/biosphere/{name}"), &text).expect("Failed to write biosphere generation file!");
         cached_shaders.0.push((name.to_owned(), text));
@@ -134,5 +156,9 @@ fn recursively_add_files(
 }
 
 pub(super) fn register(app: &mut App) {
-    app.add_systems(OnEnter(GameState::PostLoading), assemble_shaders);
+    // Biomes must all be registered: the shaders pick biomes to grow trees.
+    app.add_systems(
+        OnEnter(GameState::PostLoading),
+        assemble_shaders.after(RegisterBiomesSet::RegisterBiomes),
+    );
 }

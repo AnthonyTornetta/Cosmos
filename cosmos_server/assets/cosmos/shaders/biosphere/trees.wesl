@@ -61,10 +61,10 @@ const PART_LEAVES: u32 = 2u;
 /// overhangs start, so the ground under a tree is always where the heightfield says.
 const TREE_MAX_SLOPE: f32 = 0.4;
 
-/// How much of the ground trees of `species` cover where `tree_density` is `density`, 0 to 1.
-/// Distant terrain shows this much of it as canopy.
+/// How much of the ground trees of `species` cover where a cell's chance of a tree is `density`,
+/// 0 to 1. Distant terrain shows this much of it as canopy.
 fn canopy_cover(species: u32, density: f32) -> f32 {
-    if species == SPECIES_CACTUS {
+    if species == SPECIES_NONE || species == SPECIES_CACTUS {
         return 0.0;
     }
     // A crown covers a bit over half of its cell.
@@ -91,27 +91,11 @@ fn tree_column(hash: u32, cell: vec2<i32>) -> vec2<f32> {
     return vec2<f32>(cell) * TREE_CELL + offset + 0.5;
 }
 
-/// The species that suits a climate (temperature and humidity, 0 to 100).
-fn tree_species(temperature: f32, humidity: f32) -> u32 {
-    if temperature > 62.0 && humidity < 30.0 {
-        return SPECIES_CACTUS;
-    }
-    if temperature < 42.0 {
-        return SPECIES_CONIFER;
-    }
-    return SPECIES_BROADLEAF;
-}
-
-/// The chance (0 to 1) that a cell has a tree, for its climate and position.
-///
-/// Wetter places are more wooded, and noise gathers trees into woods with clearings between them.
-fn tree_density(species: u32, humidity: f32, position: vec3<f32>, seed: vec4<u32>) -> f32 {
-    if species == SPECIES_CACTUS {
-        return 0.06;
-    }
+/// How wooded `position` is, 0.15 to 1: noise that gathers trees into woods with clearings
+/// between them. A cell's chance of a tree is this times its biome's tree density.
+fn woods(position: vec3<f32>, seed: vec4<u32>) -> f32 {
     let p = (terrain_seed_offset(seed) + position) * (1.0 / 260.0);
-    let woods = smoothstep(-0.25, 0.35, noise(p.x + 13.0, p.y - 7.0, p.z + 101.0));
-    return smoothstep(35.0, 75.0, humidity) * (0.12 + 0.78 * woods);
+    return 0.15 + 0.85 * smoothstep(-0.25, 0.35, noise(p.x + 13.0, p.y - 7.0, p.z + 101.0));
 }
 
 /// Which part of a tree of `species` (from `hash`) is at `offset`: the sideways offset from the

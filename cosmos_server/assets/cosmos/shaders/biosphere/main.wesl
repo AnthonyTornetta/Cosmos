@@ -1,6 +1,7 @@
 import package::cosmos::shaders::biosphere::generation_utils::{
     GenerationParams,
     TerrainData,
+    biome_point,
     expand,
     lp_radius,
     touch_noise_tables,
@@ -27,10 +28,9 @@ import package::cosmos::shaders::biosphere::trees::{
     tree_anchor_index,
     tree_cell_origin,
     tree_column,
-    tree_density,
     tree_hash,
     tree_random,
-    tree_species,
+    woods,
 };
 
 import package::cosmos::shaders::biosphere::planet_map::{
@@ -42,6 +42,10 @@ import package::cosmos::shaders::biosphere::default_generation::{
 };
 
 // generate_imports
+
+// The biosphere's biomes and the trees they grow (see `biome_rules.rs`), as
+// `biome_trees(param, biome_point, r) -> vec2(species, density)`.
+// generate_biome_rules
 
 const N_CHUNKS: u32 = 32;
 const CHUNK_DIMENSIONS: u32 = 32;
@@ -156,9 +160,10 @@ fn generate_tree_anchor(index: u32) {
         return;
     }
 
-    let species = tree_species(ground.temperature, ground.humidity);
+    let trees = biome_trees(param, biome_point(ground.temperature, ground.humidity, ground.elevation), tree_random(hash, 8u));
+    let species = u32(trees.x);
     let position = from_face_space(vec3(column, sign * height), axis);
-    if tree_random(hash, 0u) >= tree_density(species, ground.humidity, position, param.terrain_seed) {
+    if species == 0u || tree_random(hash, 0u) >= trees.y * woods(position, param.terrain_seed) {
         return;
     }
 
