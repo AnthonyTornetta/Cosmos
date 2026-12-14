@@ -29,6 +29,10 @@ pub struct BiomeRule {
     /// 0 for a common biome. Otherwise the biome only generates in rare patches of this kind
     /// (1 to 7), where it takes priority over common biomes.
     pub rare_patch: u8,
+    /// Whether this (common) biome wins wherever its range contains the parameters, over common
+    /// biomes without priority. For biomes that are mostly about where they are, like swamps on
+    /// low, wet ground.
+    pub priority: bool,
     /// The most of its tree cells the biome fills with trees, 0 to 1.
     pub tree_density: f32,
     /// The tree species (numbered as in the shaders) that grow here, with their relative weights.
@@ -48,15 +52,15 @@ impl BiomeRule {
 /// The biome (index into `rules`) for whole-number parameters `p`: (elevation, humidity,
 /// temperature) in rare patch `patch` (0 for none), and whether `p` is inside its range.
 ///
-/// In a rare patch, a rare biome of that patch whose range contains `p` comes first. Otherwise,
-/// among the common biomes whose ranges contain `p`, the one with the nearest ideal; the first one
-/// registered on ties. If no range contains `p`, the nearest common biome. `None` without common
-/// biomes.
+/// In a rare patch, a rare biome of that patch whose range contains `p` comes first. Then common
+/// biomes with priority whose ranges contain `p`, then the other common biomes whose ranges
+/// contain `p`: each time the one with the nearest ideal, the first one registered on ties. If no
+/// range contains `p`, the nearest common biome. `None` without common biomes.
 pub fn pick_biome(rules: &[BiomeRule], p: [f32; 3], patch: u8) -> Option<(usize, bool)> {
-    let nearest = |kind: u8, in_range_only: bool| {
+    let nearest = |kind: u8, priority_only: bool, in_range_only: bool| {
         let mut best: Option<(f32, usize)> = None;
         for (i, rule) in rules.iter().enumerate() {
-            if rule.rare_patch != kind || (in_range_only && !rule.contains(p)) {
+            if rule.rare_patch != kind || (priority_only && !rule.priority) || (in_range_only && !rule.contains(p)) {
                 continue;
             }
             let d = rule.distance_squared(p);
@@ -67,20 +71,19 @@ pub fn pick_biome(rules: &[BiomeRule], p: [f32; 3], patch: u8) -> Option<(usize,
         best.map(|(_, i)| i)
     };
     if patch != 0
-        && let Some(i) = nearest(patch, true)
+        && let Some(i) = nearest(patch, false, true)
     {
         return Some((i, true));
     }
-    nearest(0, true).map(|i| (i, true)).or_else(|| nearest(0, false).map(|i| (i, false)))
+    nearest(0, true, true)
+        .or_else(|| nearest(0, false, true))
+        .map(|i| (i, true))
+        .or_else(|| nearest(0, false, false).map(|i| (i, false)))
 }
 
 /// Formats an `f32` so WGSL reads it as an `f32`.
 fn f(x: f32) -> String {
-    if x.is_finite() {
-        format!("{x:?}")
-    } else {
-        "0.0".into()
-    }
+    if x.is_finite() { format!("{x:?}") } else { "0.0".into() }
 }
 
 /// WGSL for one biosphere's biomes, `num` being the biosphere's numeric id:
@@ -92,11 +95,11 @@ fn f(x: f32) -> String {
 pub fn rules_wgsl(num: u32, rules: &[BiomeRule]) -> String {
     let mut s = String::new();
 
-    // Same order as `pick_biome`: the patch's rare biomes, common biomes in range, then the
-    // nearest common biome.
-    let nearest = |s: &mut String, kind: u8, in_range_only: bool| {
+    // Same order as `pick_biome`: the patch's rare biomes, common biomes with priority in range,
+    // other common biomes in range, then the nearest common biome.
+    let nearest = |s: &mut String, kind: u8, priority_only: bool, in_range_only: bool| {
         for (i, rule) in rules.iter().enumerate() {
-            if rule.rare_patch != kind {
+            if rule.rare_patch != kind || (priority_only && !rule.priority) {
                 continue;
             }
             let [e, h, t] = rule.range;
@@ -130,12 +133,16 @@ pub fn rules_wgsl(num: u32, rules: &[BiomeRule]) -> String {
     s.push_str("    var best = 0u;\n    var best_d = 3.4e38;\n    var found = false;\n");
     let rare_kinds: std::collections::BTreeSet<u8> = rules.iter().map(|r| r.rare_patch).filter(|k| *k != 0).collect();
     for kind in rare_kinds {
-        nearest(&mut s, kind, true);
+        nearest(&mut s, kind, false, true);
     }
     s.push_str("    if found {\n        return best;\n    }\n");
-    nearest(&mut s, 0, true);
+    if rules.iter().any(|r| r.priority && r.rare_patch == 0) {
+        nearest(&mut s, 0, true, true);
+        s.push_str("    if found {\n        return best;\n    }\n");
+    }
+    nearest(&mut s, 0, false, true);
     s.push_str("    if found {\n        return best;\n    }\n");
-    nearest(&mut s, 0, false);
+    nearest(&mut s, 0, false, false);
     s.push_str("    return best;\n}\n\n");
 
     s.push_str(&format!("fn biome_trees_{num}(biome: u32, r: f32) -> vec2<f32> {{\n"));
@@ -154,7 +161,11 @@ pub fn rules_wgsl(num: u32, rules: &[BiomeRule]) -> String {
             }
             cumulative += weight / total;
             if k == last {
-                s.push_str(&format!("            return vec2({}, {});\n", f(*species as f32), f(rule.tree_density)));
+                s.push_str(&format!(
+                    "            return vec2({}, {});\n",
+                    f(*species as f32),
+                    f(rule.tree_density)
+                ));
             } else {
                 s.push_str(&format!(
                     "            if r < {} {{\n                return vec2({}, {});\n            }}\n",
@@ -202,6 +213,7 @@ mod tests {
             ideal,
             range,
             rare_patch: 0,
+            priority: false,
             tree_density: 0.0,
             trees: vec![],
         }
@@ -248,6 +260,18 @@ mod tests {
             assert!(e > last, "{h}");
             last = e;
         }
+    }
+
+    #[test]
+    fn priority_biomes_win_wherever_their_range_reaches() {
+        let mut swamp = rule([50.0, 90.0, 50.0], [[50.0, 55.0], ANY, ANY]);
+        swamp.priority = true;
+        let rules = [rule([55.0, 50.0, 50.0], [ANY; 3]), swamp];
+        // The forest's ideal is nearer, but the swamp has priority on low ground.
+        assert_eq!(pick_biome(&rules, [52.0, 50.0, 50.0], 0), Some((1, true)));
+        assert_eq!(pick_biome(&rules, [60.0, 50.0, 50.0], 0), Some((0, true)));
+        let wgsl = rules_wgsl(0, &rules);
+        assert_eq!(wgsl.matches("if found {").count(), 3);
     }
 
     #[test]

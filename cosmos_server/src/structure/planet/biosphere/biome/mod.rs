@@ -12,14 +12,28 @@ use cosmos_core::{
 
 use super::BiosphereMarkerComponent;
 
+pub mod badlands;
 pub mod beach;
+pub mod cherry_grove;
+pub mod crystal_fields;
 pub mod desert;
+pub mod fungal_forest;
+pub mod glacier;
 pub mod ice;
+pub mod jungle;
 pub mod molten;
 pub mod mountain;
 pub mod ocean;
 pub mod plains;
+pub mod savanna;
 pub mod snowy_peaks;
+pub mod stony_shore;
+pub mod swamp;
+pub mod taiga;
+pub mod temperate_forest;
+pub mod tropical_beach;
+pub mod tundra;
+pub mod volcanic_ashlands;
 
 fn construct_lookup_tables(mut registry: ResMut<Registry<BiosphereBiomesRegistry>>) {
     for registry in registry.iter_mut() {
@@ -85,4 +99,18 @@ pub(super) fn register(app: &mut App) {
     beach::register(app);
     mountain::register(app);
     snowy_peaks::register(app);
+    stony_shore::register(app);
+    tropical_beach::register(app);
+    glacier::register(app);
+    tundra::register(app);
+    taiga::register(app);
+    temperate_forest::register(app);
+    savanna::register(app);
+    badlands::register(app);
+    jungle::register(app);
+    swamp::register(app);
+    cherry_grove::register(app);
+    fungal_forest::register(app);
+    crystal_fields::register(app);
+    volcanic_ashlands::register(app);
 }

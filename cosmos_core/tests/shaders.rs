@@ -101,8 +101,8 @@ fn material_and_terrain_shaders_compile_with_bevy_020() {
             let mut source = fs::read_to_string(&path).unwrap();
             // Fill in the templates the way `shader_assembler.rs` does.
             // Both templates assign each biosphere's result to `surface`.
-            let template_target = (name.ends_with("biosphere/main.wesl") || name.ends_with("biosphere/surface_patches.wesl"))
-                .then_some("surface");
+            let template_target =
+                (name.ends_with("biosphere/main.wesl") || name.ends_with("biosphere/surface_patches.wesl")).then_some("surface");
             if let Some(assign_to) = template_target {
                 source = source.replace(
                     "// generate_imports",
@@ -245,7 +245,7 @@ switch param.biosphere_id.x {{
 }
 
 /// Biome rules for the three biospheres, like `shader_assembler.rs` writes: a common biome with
-/// trees and a rare one, so every part of the generated WGSL is compiled.
+/// trees, a rare one and one with priority, so every part of the generated WGSL is compiled.
 fn biome_rules_wgsl() -> String {
     use cosmos_core::structure::planet::generation::biome_rules::{BiomeRule, biospheres_wgsl};
 
@@ -255,6 +255,7 @@ fn biome_rules_wgsl() -> String {
             ideal: [50.0, 50.0, 50.0],
             range: [any; 3],
             rare_patch: 0,
+            priority: false,
             tree_density: 0.5,
             trees: vec![(1, 2.0), (2, 1.0)],
         },
@@ -262,8 +263,17 @@ fn biome_rules_wgsl() -> String {
             ideal: [60.0, 50.0, 50.0],
             range: [[55.0, 101.0], any, any],
             rare_patch: 3,
+            priority: false,
             tree_density: 0.3,
             trees: vec![(9, 1.0)],
+        },
+        BiomeRule {
+            ideal: [45.0, 80.0, 50.0],
+            range: [[40.0, 55.0], [60.0, 101.0], any],
+            rare_patch: 0,
+            priority: true,
+            tree_density: 0.4,
+            trees: vec![(6, 1.0)],
         },
     ];
     biospheres_wgsl(&[(0, rules.clone()), (1, rules.clone()), (2, vec![])])

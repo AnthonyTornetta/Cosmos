@@ -5,7 +5,10 @@ use cosmos_core::{
     block::Block,
     registry::Registry,
     state::GameState,
-    structure::planet::generation::{biome::TreeSpecies, block_layers::BlockLayers},
+    structure::planet::generation::{
+        biome::{Decoration, TreeSpecies},
+        block_layers::BlockLayers,
+    },
 };
 
 use super::{Biome, RegisterBiomesSet};
@@ -24,10 +27,12 @@ fn register_biome(mut registry: ResMut<Registry<Biome>>, block_registry: Res<Reg
                 .add_fixed_layer("cosmos:stone", &block_registry, 4)
                 .expect("Stone missing"),
         )
-        // Placeholder blocks until trees get their own.
-        .with_tree(TreeSpecies::Broadleaf, block("cosmos:redwood_log"), block("cosmos:cherry_leaf"), 1.0)
-        .with_tree(TreeSpecies::Conifer, block("cosmos:redwood_log"), block("cosmos:redwood_leaf"), 0.4)
-        .with_tree_density(0.45),
+        .with_tree(TreeSpecies::Broadleaf, block("cosmos:oak_log"), block("cosmos:oak_leaf"), 1.0)
+        .with_tree(TreeSpecies::Conifer, block("cosmos:spruce_log"), block("cosmos:spruce_leaf"), 0.3)
+        .with_tree_density(0.12)
+        .with_decoration(Decoration::Plant(block("cosmos:short_grass").clone()), 0.25)
+        .with_decoration(Decoration::Plant(block("cosmos:flower_red").clone()), 0.015)
+        .with_decoration(Decoration::Plant(block("cosmos:flower_yellow").clone()), 0.015),
     );
 }
 

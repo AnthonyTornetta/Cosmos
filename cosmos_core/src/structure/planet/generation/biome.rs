@@ -31,6 +31,19 @@ pub struct Biome {
     trees: [Option<TreeBlocks>; TreeSpecies::COUNT],
     /// The most of its tree cells this biome fills with trees, 0 to 1.
     tree_density: f32,
+    /// What's scattered on the ground here, with the chance (0 to 1) of each on a ground block.
+    decorations: Vec<(Decoration, f32)>,
+}
+
+/// Something scattered on a biome's ground.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub enum Decoration {
+    /// A block (usually a plant) on the ground.
+    Plant(Block),
+    /// A small cluster of a few blocks on the ground.
+    Boulder(Block),
+    /// Takes the place of the ground's top block.
+    Ground(Block),
 }
 
 /// The kinds of trees terrain generation grows. Where they grow and their shapes are decided in
@@ -122,7 +135,27 @@ impl Biome {
             id: 0,
             trees: Default::default(),
             tree_density: 0.0,
+            decorations: vec![],
         }
+    }
+
+    /// Scatters `decoration` on this biome's ground: `chance` (0 to 1) of each top block gets one.
+    /// A block gets at most one decoration, so the chances should add up to at most 1.
+    pub fn with_decoration(mut self, decoration: Decoration, chance: f32) -> Self {
+        self.decorations.push((decoration, chance));
+        self
+    }
+
+    /// The decoration for a top block of this biome's ground, picked by `r` (0 to 1).
+    pub fn decoration(&self, r: f32) -> Option<&Decoration> {
+        let mut cumulative = 0.0;
+        for (decoration, chance) in &self.decorations {
+            cumulative += chance;
+            if r < cumulative {
+                return Some(decoration);
+            }
+        }
+        None
     }
 
     /// Lets `species` grow in this biome, made of these blocks. `weight` is how often it grows
@@ -251,6 +284,8 @@ pub struct BiomeRange {
     /// 0 for a common biome. Otherwise this biome only generates in rare patches of this kind
     /// (1 to 7), where it takes priority over common biomes.
     pub rare_patch: u8,
+    /// Whether this biome wins wherever its range reaches, over common biomes without priority.
+    pub priority: bool,
 }
 
 impl BiomeRange {
@@ -260,6 +295,7 @@ impl BiomeRange {
         humidity: 0.0..101.0,
         temperature: 0.0..101.0,
         rare_patch: 0,
+        priority: false,
     };
 
     /// Limits the heights (blocks above sea level, negative below it) this biome can generate at.
@@ -275,6 +311,14 @@ impl BiomeRange {
     pub fn rare_patch(mut self, patch: u8) -> Self {
         assert!((1..=7).contains(&patch), "Rare patches are 1 to 7, not {patch}");
         self.rare_patch = patch;
+        self
+    }
+
+    /// Makes this biome win wherever its range reaches, over common biomes without priority,
+    /// whatever their ideals. For biomes that are mostly about where they are, like swamps on low,
+    /// wet ground.
+    pub fn with_priority(mut self) -> Self {
+        self.priority = true;
         self
     }
 
@@ -308,6 +352,7 @@ fn rule_for(ideal: Vec3, range: &BiomeRange) -> BiomeRule {
         ideal: ideal.to_array(),
         range: [range.elevation.clone(), range.humidity.clone(), range.temperature.clone()].map(|r| [r.start, r.end]),
         rare_patch: range.rare_patch,
+        priority: range.priority,
         tree_density: 0.0,
         trees: vec![],
     }
@@ -509,6 +554,19 @@ mod tests {
     }
 
     #[test]
+    fn decorations_split_the_chances_in_order() {
+        let mut flower = Block::default();
+        flower.set_numeric_id(7);
+        let biome = biome(0)
+            .with_decoration(Decoration::Plant(flower.clone()), 0.1)
+            .with_decoration(Decoration::Ground(flower), 0.2);
+        assert!(matches!(biome.decoration(0.05), Some(Decoration::Plant(_))));
+        assert!(matches!(biome.decoration(0.25), Some(Decoration::Ground(_))));
+        assert!(biome.decoration(0.3).is_none());
+        assert!(Biome::new("test:bare", BlockLayers::default()).decoration(0.0).is_none());
+    }
+
+    #[test]
     fn species_numbers_round_trip() {
         for species in TreeSpecies::ALL {
             assert_eq!(TreeSpecies::from_gpu(species.to_gpu()), Some(species));
@@ -548,12 +606,15 @@ mod tests {
     fn rare_biomes_only_generate_in_their_patch() {
         let mut registry = BiosphereBiomesRegistry::new("test:biosphere");
         registry.register(&biome(0), params(50.0, 50.0, 50.0), BiomeRange::ANY);
-        registry.register(&biome(1), params(50.0, 50.0, 50.0), BiomeRange::ANY.temperature(0.0..60.0).rare_patch(3));
+        registry.register(
+            &biome(1),
+            params(50.0, 50.0, 50.0),
+            BiomeRange::ANY.temperature(0.0..60.0).rare_patch(3),
+        );
         registry.construct_lookup_table();
 
-        let at = |temperature: f32, patch: u8| {
-            registry.biome_from_index(registry.ideal_biome_index_for(params(50.0, 50.0, temperature), patch))
-        };
+        let at =
+            |temperature: f32, patch: u8| registry.biome_from_index(registry.ideal_biome_index_for(params(50.0, 50.0, temperature), patch));
         assert_eq!(at(40.0, 0), 0);
         assert_eq!(at(40.0, 2), 0);
         assert_eq!(at(40.0, 3), 1);
@@ -565,7 +626,10 @@ mod tests {
         // pack_biome_parameters(temperature 99, humidity 12, elevation 100, patch 5).
         let data = (99 << 16) | (12 << 8) | 100 | (1 << 7) | (1 << 23) | (1 << 25);
         let (params, patch) = unpack_biome(data);
-        assert_eq!((params.ideal_elevation, params.ideal_humidity, params.ideal_temperature), (100.0, 12.0, 99.0));
+        assert_eq!(
+            (params.ideal_elevation, params.ideal_humidity, params.ideal_temperature),
+            (100.0, 12.0, 99.0)
+        );
         assert_eq!(patch, 5);
     }
 

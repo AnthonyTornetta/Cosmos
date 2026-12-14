@@ -139,6 +139,9 @@ pub fn map_command(seed: u64, sea_level: f32, max_height: f32, width: usize, out
     let mut humidity = Image::new(width, height);
     let mut mountains = Image::new(width, height);
     let mut biomes = Image::new(width, height);
+    let mut coverage = [0.0f32; crate::biomes::GRASS_NAMES.len()];
+    let mut climate = [[0.0f32; 10]; 10];
+    let mut land_weight = 0.0f32;
 
     for y in 0..height {
         for x in 0..width {
@@ -163,9 +166,29 @@ pub fn map_command(seed: u64, sea_level: f32, max_height: f32, width: usize, out
             humidity.set(x, y, base);
             let params = [crate::biomes::biome_rules::elevation_for_height(h), texel.humidity as f32, texel.temperature as f32];
             biomes.set(x, y, crate::biomes::grass_color(params, 0));
+            if h > 0.0 {
+                // Equirectangular pixels shrink toward the poles.
+                let weight = (y as f32 + 0.5 - height as f32 / 2.0) / (height as f32 / 2.0);
+                let weight = (1.0 - weight * weight).max(0.0).sqrt();
+                coverage[crate::biomes::grass_index(params, 0)] += weight;
+                land_weight += weight;
+                climate[(texel.temperature as usize / 10).min(9)][(texel.humidity as usize / 10).min(9)] += weight;
+            }
             let m = texel.mountain as f32 / 255.0;
             mountains.set(x, y, mix(height_color(h).map(|c| c * 0.4), [255.0, 80.0, 40.0], m));
         }
+    }
+
+    println!("grass biomes on land (map heights, no rare patches):");
+    let names = crate::biomes::GRASS_NAMES;
+    for (i, w) in coverage.iter().enumerate() {
+        if *w > 0.0 {
+            println!("  {:>18}: {:5.1}%", names[i], 100.0 * w / land_weight);
+        }
+    }
+    println!("land by temperature (rows, 0-9 = tens) and humidity (columns), % of land:");
+    for (t, row) in climate.iter().enumerate() {
+        println!("  {t}0s: {}", row.iter().map(|w| format!("{:5.1}", 100.0 * w / land_weight)).collect::<Vec<_>>().join(" "));
     }
 
     // Rivers, drawn along each segment.

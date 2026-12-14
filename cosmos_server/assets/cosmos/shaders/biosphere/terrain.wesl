@@ -60,6 +60,11 @@ const ELEVATION_PER_BLOCK: f32 = 0.04;
 /// How far noise moves the height biomes are picked for up or down on high ground, in blocks.
 const ELEVATION_WIGGLE: f32 = 30.0;
 
+/// How far noise moves temperature and humidity (0 to 100) up or down, and the size of its
+/// features in blocks, so biome borders aren't smooth curves.
+const CLIMATE_WIGGLE: f32 = 4.0;
+const CLIMATE_WIGGLE_SIZE: f32 = 150.0;
+
 /// Rare biome patches (see `BiomeRange::rare_patch`): each kind is where its own noise field is
 /// above `RARE_PATCH_THRESHOLD`, which happens in blobs a few hundred blocks across, around one per
 /// `RARE_PATCH_SIZE` blocks.
@@ -238,5 +243,10 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     let q = p * (1.0 / 60.0);
     let ragged = ELEVATION_WIGGLE * smoothstep(60.0, 140.0, h) * noise(q.x - 211.0, q.y + 47.0, q.z + 389.0);
     let elevation = elevation_for_height(h + ragged);
-    return SurfaceShape(sea_level + h, sea_level + water, elevation, info.temperature, info.humidity, rare_patch_at(p));
+    // The climate is smooth across the map's texels, so biome borders would be smooth curves.
+    // Noise makes them interlock.
+    let c = p * (1.0 / CLIMATE_WIGGLE_SIZE);
+    let temperature = info.temperature + CLIMATE_WIGGLE * noise(c.x + 91.0, c.y - 403.0, c.z + 17.0);
+    let humidity = info.humidity + CLIMATE_WIGGLE * noise(c.x - 233.0, c.y + 59.0, c.z - 811.0);
+    return SurfaceShape(sea_level + h, sea_level + water, elevation, temperature, humidity, rare_patch_at(p));
 }
