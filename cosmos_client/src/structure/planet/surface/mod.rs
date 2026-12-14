@@ -82,7 +82,7 @@ struct PatchState {
 }
 
 #[derive(Component, Default)]
-/// A planet's heightfield patches.
+/// A planet's distant-terrain patches (block columns).
 struct PlanetSurface {
     patches: HashMap<NodeKey, PatchState>,
     /// Planet-local boxes drawn by the voxel LOD.

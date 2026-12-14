@@ -38,8 +38,8 @@ use cosmos_core::{netty::client::LocalPlayer, structure::planet::biosphere::Bios
 use futures_lite::future;
 use rayon::prelude::*;
 
-/// The largest LOD scale drawn with voxels. Farther than that, the planet's surface heightfield
-/// (`super::surface`) draws the terrain instead.
+/// The largest LOD scale drawn with voxels. Farther than that, the surface patches
+/// (`super::surface`, block columns) draw the terrain instead.
 pub(crate) const MAX_VOXEL_LOD_SCALE: CoordinateType = 8;
 
 #[derive(Debug, Default)]
@@ -986,8 +986,8 @@ pub(crate) fn has_unmeshed_nodes(lod: &Lod) -> bool {
 }
 
 /// Planet-local boxes (min, max) where the voxel LOD draws terrain: every octree node at or below
-/// [`MAX_VOXEL_LOD_SCALE`] whose voxels have all been meshed. The surface heightfield stays out of
-/// these, so it keeps drawing an area until the voxels there are ready.
+/// [`MAX_VOXEL_LOD_SCALE`] whose voxels have all been meshed. The surface patches stay out of
+/// these, so they keep drawing an area until the voxels there are ready.
 ///
 /// `chunk_dimensions` and `block_dimensions` are the planet's size in chunks and blocks.
 pub(crate) fn voxel_lod_coverage(lod: &Lod, chunk_dimensions: CoordinateType, block_dimensions: CoordinateType) -> Vec<(Vec3, Vec3)> {
