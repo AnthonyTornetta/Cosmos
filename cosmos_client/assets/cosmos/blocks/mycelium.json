@@ -1,0 +1,27 @@
+{
+    "lod_texture": {
+        "Single": "cosmos:mycelium_top"
+    },
+    "texture": {
+        "Sides": {
+            "left": {
+                "Single": "cosmos:mycelium_side"
+            },
+            "right": {
+                "Single": "cosmos:mycelium_side"
+            },
+            "front": {
+                "Single": "cosmos:mycelium_side"
+            },
+            "back": {
+                "Single": "cosmos:mycelium_side"
+            },
+            "top": {
+                "Single": "cosmos:mycelium_top"
+            },
+            "bottom": {
+                "Single": "cosmos:dirt"
+            }
+        }
+    }
+}

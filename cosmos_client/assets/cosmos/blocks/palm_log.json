@@ -1,0 +1,24 @@
+{
+    "texture": {
+        "Sides": {
+            "right": {
+                "Single": "cosmos:palm_log_side"
+            },
+            "left": {
+                "Single": "cosmos:palm_log_side"
+            },
+            "front": {
+                "Single": "cosmos:palm_log_side"
+            },
+            "back": {
+                "Single": "cosmos:palm_log_side"
+            },
+            "top": {
+                "Single": "cosmos:palm_log_top_bottom"
+            },
+            "bottom": {
+                "Single": "cosmos:palm_log_top_bottom"
+            }
+        }
+    }
+}

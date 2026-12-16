@@ -1,0 +1,24 @@
+{
+    "texture": {
+        "Sides": {
+            "right": {
+                "Single": "cosmos:dead_log_side"
+            },
+            "left": {
+                "Single": "cosmos:dead_log_side"
+            },
+            "front": {
+                "Single": "cosmos:dead_log_side"
+            },
+            "back": {
+                "Single": "cosmos:dead_log_side"
+            },
+            "top": {
+                "Single": "cosmos:dead_log_top_bottom"
+            },
+            "bottom": {
+                "Single": "cosmos:dead_log_top_bottom"
+            }
+        }
+    }
+}
