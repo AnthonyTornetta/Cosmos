@@ -88,6 +88,17 @@ pub enum AlignmentAxis {
     Z,
 }
 
+impl AlignmentAxis {
+    /// The positive unit vector of this axis
+    pub fn as_vec3(self) -> Vec3 {
+        match self {
+            Self::X => Vec3::X,
+            Self::Y => Vec3::Y,
+            Self::Z => Vec3::Z,
+        }
+    }
+}
+
 #[derive(Debug, Component, Clone, Copy, PartialEq, Eq, Reflect)]
 /// Used to represent the player's orientation on a structure
 pub struct PlayerAlignment {
