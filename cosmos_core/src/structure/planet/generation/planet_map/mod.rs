@@ -46,9 +46,11 @@ fn start_generating_maps(
         let Some(biosphere) = biospheres.from_id(biosphere_marker.biosphere_name()) else {
             continue;
         };
+        let sea_level = biosphere.sea_level(structure.block_dimensions().x) as f32;
         let settings = MapSettings {
             seed: seed.value(),
-            sea_level: biosphere.sea_level(structure.block_dimensions().x) as f32,
+            sea_level,
+            max_height: structure.block_dimensions().x as f32 / 2.0 - sea_level,
         };
 
         let task = AsyncComputeTaskPool::get().spawn(async move {

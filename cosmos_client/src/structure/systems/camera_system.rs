@@ -7,7 +7,6 @@ use cosmos_core::{
         ship::{Ship, pilot::Pilot},
         systems::{StructureSystem, StructureSystems, camera_system::CameraSystem},
     },
-    utils::ecs::FixedUpdateRemovedComponents,
 };
 
 use crate::{
@@ -209,7 +208,10 @@ fn adjust_camera(
 }
 
 fn on_stop_piloting(
-    q_removed_pilots: FixedUpdateRemovedComponents<Pilot>,
+    // This runs in `Update`, so use the normal `RemovedComponents`. `FixedUpdateRemovedComponents` is
+    // cleared in `FixedPostUpdate`, which runs before `Update` whenever a fixed tick happens that frame,
+    // so the removal was usually missed and the camera stayed at the ship camera's position.
+    mut q_removed_pilots: RemovedComponents<Pilot>,
     q_player: Query<&CameraPlayerOffset, With<LocalPlayer>>,
     mut q_main_camera: Query<&mut Transform, With<MainCamera>>,
 ) {

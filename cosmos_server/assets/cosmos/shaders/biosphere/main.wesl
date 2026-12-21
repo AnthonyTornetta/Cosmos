@@ -1,6 +1,7 @@
 import package::cosmos::shaders::biosphere::generation_utils::{
     GenerationParams,
     TerrainData,
+    biome_point,
     expand,
     lp_radius,
     touch_noise_tables,
@@ -27,10 +28,9 @@ import package::cosmos::shaders::biosphere::trees::{
     tree_anchor_index,
     tree_cell_origin,
     tree_column,
-    tree_density,
     tree_hash,
     tree_random,
-    tree_species,
+    woods,
 };
 
 import package::cosmos::shaders::biosphere::planet_map::{
@@ -43,6 +43,10 @@ import package::cosmos::shaders::biosphere::default_generation::{
 
 // generate_imports
 
+// The biosphere's biomes and the trees they grow (see `biome_rules.rs`), as
+// `biome_trees(param, biome_point, r) -> vec2(species, density)`.
+// generate_biome_rules
+
 const N_CHUNKS: u32 = 32;
 const CHUNK_DIMENSIONS: u32 = 32;
 
@@ -52,7 +56,7 @@ const CHUNK_DIMENSIONS: u32 = 32;
 
 /// The planet's biosphere surface in the direction of `surface_point`, a point on its sea-level surface.
 fn biosphere_surface(param: GenerationParams, surface_point: vec3<f32>) -> SurfaceNode {
-    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     // generate_biosphere_switch
 
@@ -101,7 +105,7 @@ fn generate_surface_lattice(@builtin(global_invocation_id) invocation_id: vec3<u
 /// never reaches the ground on this face).
 fn column_ground(param: GenerationParams, axis: u32, sign: f32, column: vec2<f32>, guess: f32) -> SurfaceNode {
     var height = guess;
-    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     // The ground's direction depends on its height, so refine twice from the guess.
     for (var i = 0; i < 2; i++) {
         let direction = from_face_space(vec3(column, sign * height), axis);
@@ -127,7 +131,7 @@ fn generate_tree_anchor(index: u32) {
     }
 
     let out = tree_anchor_index(chunk, face, local);
-    columns[out] = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    columns[out] = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     let param = params[chunk];
     if !face_footprint(param, face).valid {
@@ -156,9 +160,10 @@ fn generate_tree_anchor(index: u32) {
         return;
     }
 
-    let species = tree_species(ground.temperature, ground.humidity);
+    let trees = biome_trees(param, biome_point(ground.temperature, ground.humidity, ground.elevation, ground.rare_patch), tree_random(hash, 8u));
+    let species = u32(trees.x);
     let position = from_face_space(vec3(column, sign * height), axis);
-    if tree_random(hash, 0u) >= tree_density(species, ground.humidity, position, param.terrain_seed) {
+    if species == 0u || tree_random(hash, 0u) >= trees.y * woods(position, param.terrain_seed) {
         return;
     }
 
@@ -169,7 +174,7 @@ fn generate_tree_anchor(index: u32) {
         return;
     }
 
-    columns[out] = SurfaceNode(height, ground.temperature, ground.humidity, ground.elevation, f32(species), 0.0);
+    columns[out] = SurfaceNode(height, ground.temperature, ground.humidity, ground.elevation, f32(species), 0.0, ground.rare_patch);
 }
 
 /// Pass 2: fills every voxel from its chunk's surface lattice.

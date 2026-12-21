@@ -1,0 +1,24 @@
+{
+    "texture": {
+        "Sides": {
+            "right": {
+                "Single": "cosmos:oak_log_side"
+            },
+            "left": {
+                "Single": "cosmos:oak_log_side"
+            },
+            "front": {
+                "Single": "cosmos:oak_log_side"
+            },
+            "back": {
+                "Single": "cosmos:oak_log_side"
+            },
+            "top": {
+                "Single": "cosmos:oak_log_top_bottom"
+            },
+            "bottom": {
+                "Single": "cosmos:oak_log_top_bottom"
+            }
+        }
+    }
+}

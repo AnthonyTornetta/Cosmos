@@ -5,7 +5,7 @@ use cosmos_core::{
     registry::Registry,
     structure::{
         coordinates::ChunkCoordinate,
-        planet::generation::biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+        planet::generation::biome::{Biome, BiomeParameters, BiomeRange, BiosphereBiomesRegistry},
     },
 };
 
@@ -60,6 +60,7 @@ fn register_biosphere_biomes(
                 ideal_humidity: 30.0,
                 ideal_temperature: 60.0,
             },
+            BiomeRange::ANY,
         );
     } else {
         warn!("Missing molten biome!");

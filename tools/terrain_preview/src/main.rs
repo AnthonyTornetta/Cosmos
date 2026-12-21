@@ -3,6 +3,7 @@
 //! The shaders are compiled straight from `cosmos_server/assets/cosmos/shaders/biosphere`, so a
 //! preview always reflects the current shader code. See `README.md` for usage.
 
+mod biomes;
 mod gpu;
 mod map;
 mod render;
@@ -133,16 +134,18 @@ fn main() {
         let sea_level = (percent * ((chunks * CHUNK) / 2) as f32).floor();
         let seed = args.get("seed", 1u64);
         println!("planet {chunks} chunks | sea level {sea_level} | seed {seed}");
-        map::map_command(seed, sea_level, args.get("width", 1600), &out_dir, &format!("{chunks}c_seed{seed}"));
+        let max_height = ((chunks * CHUNK) / 2) as f32 - sea_level;
+        map::map_command(seed, sea_level, max_height, args.get("width", 1600), &out_dir, &format!("{chunks}c_seed{seed}"));
         return;
     }
 
-    let compiled = shaders::compile(&out_dir);
+    let compiled = shaders::compile(&out_dir, Some(args.get::<u32>("species", 0)).filter(|s| *s > 0));
     let planet = Planet::from_args(&args, &compiled.biospheres);
     let map_start = Instant::now();
     let map = planet_map::generate(&planet_map::MapSettings {
         seed: planet.seed,
         sea_level: planet.sea_level,
+        max_height: planet.half_blocks() - planet.sea_level,
     });
     println!("planet map generated in {:.2}s", map_start.elapsed().as_secs_f32());
     let gpu = Gpu::new(&compiled, args.get("seed", 1u64), &map);
@@ -285,6 +288,58 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
     let water: Vec<f32> = nodes.iter().map(|n| n.water_radius - planet.sea_level).collect();
     render::print_height_stats(&heights);
     print_steps(&heights, &water, res as usize, span_blocks);
+    let patches = args.get("patches", 0) != 0;
+    let biome_colors = (args.get("biomes", 0) != 0 || patches).then(|| {
+        nodes
+            .iter()
+            .map(|n| {
+                if patches && n.rare_patch > 0.0 && n.surface_radius > planet.sea_level {
+                    biomes::patch_color(n.rare_patch as u8)
+                } else {
+                    biomes::grass_color([n.elevation, n.humidity, n.temperature], n.rare_patch as u8)
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    if biome_colors.is_some() {
+        // How far biomes run before changing, along rows of land.
+        let index = |n: &SurfaceNode| biomes::grass_index([n.elevation, n.humidity, n.temperature], n.rare_patch as u8);
+        let (mut pairs, mut changes) = (0usize, 0usize);
+        let mut transitions: HashMap<(usize, usize), usize> = HashMap::new();
+        for row in nodes.chunks(res as usize) {
+            for pair in row.windows(2) {
+                if pair.iter().all(|n| n.surface_radius > planet.sea_level) {
+                    pairs += 1;
+                    let (a, b) = (index(&pair[0]), index(&pair[1]));
+                    if a != b {
+                        changes += 1;
+                        *transitions.entry((a.min(b), a.max(b))).or_insert(0usize) += 1;
+                    }
+                }
+            }
+        }
+        let mut common: Vec<_> = transitions.into_iter().collect();
+        common.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        let names = biomes::GRASS_NAMES;
+        let top: Vec<String> = common
+            .iter()
+            .take(6)
+            .map(|((a, b), count)| format!("{}/{} {:.0}%", names[*a], names[*b], 100.0 * *count as f32 / changes.max(1) as f32))
+            .collect();
+        println!("most common changes: {}", top.join(", "));
+        let pixel = span_blocks / res as f32;
+        println!(
+            "biomes run {:.0} blocks on average before changing ({changes} changes in {pairs} steps of {pixel:.1} blocks)",
+            pairs as f32 * pixel / changes.max(1) as f32
+        );
+    }
+    let land = nodes.iter().filter(|n| n.surface_radius > planet.sea_level).count().max(1);
+    for kind in 1..=7u8 {
+        let count = nodes.iter().filter(|n| n.surface_radius > planet.sea_level && n.rare_patch as u8 == kind).count();
+        if count > 0 {
+            println!("rare patch {kind}: {:.1}% of land", 100.0 * count as f32 / land as f32);
+        }
+    }
     let image = render::patch(
         &heights,
         &water,
@@ -295,12 +350,20 @@ fn patch_command(args: &Args, gpu: &Gpu, planet: &Planet, out_dir: &std::path::P
         planet.sea_level,
         args.get("contour", 16.0),
         render::Up::parse(&args.str("up", "surface")),
+        biome_colors.as_deref(),
     );
     let path = out_dir.join(format!(
-        "{}_patch_face{}_u{cu}_v{cv}_{}blocks.png",
+        "{}_patch_face{}_u{cu}_v{cv}_{}blocks{}.png",
         planet.name(),
         args.str("face", "+y").replace('+', "p").replace('-', "n"),
-        span_blocks
+        span_blocks,
+        if patches {
+            "_patches"
+        } else if biome_colors.is_some() {
+            "_biomes"
+        } else {
+            ""
+        }
     ));
     image.save(&path);
     println!("Wrote {}", path.display());

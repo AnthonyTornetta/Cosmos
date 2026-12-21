@@ -24,6 +24,28 @@ const DRYING_DISTANCE: f32 = 5000.0;
 const DRYING_CLIMB: f32 = 350.0;
 /// Temperature parameter lost per block of altitude.
 const LAPSE_RATE: f32 = 0.08;
+/// Passes of neighbor averaging for the altitude that cools the climate. Temperature follows the
+/// height of the whole region, not each valley and ridge, so biomes don't change along every valley.
+const ALTITUDE_SMOOTHING: usize = 40;
+/// Passes of neighbor averaging for humidity, so biomes cover broad regions.
+const HUMIDITY_SMOOTHING: usize = 40;
+
+/// Averages each texel with its neighbors, `passes` times.
+fn smooth(graph: &Graph, values: &mut Vec<f32>, passes: usize) {
+    let mut smoothed = values.clone();
+    for _ in 0..passes {
+        for (i, out) in smoothed.iter_mut().enumerate() {
+            let mut sum = values[i];
+            let mut count = 1.0;
+            for (n, _) in graph.neighbors_of(i) {
+                sum += values[n];
+                count += 1.0;
+            }
+            *out = sum / count;
+        }
+        std::mem::swap(values, &mut smoothed);
+    }
+}
 
 fn piecewise(x: f32, points: &[(f32, f32)]) -> f32 {
     for pair in points.windows(2) {
@@ -94,13 +116,15 @@ pub fn simulate(graph: &Graph, height: &[f32], ocean: &[bool], lake: &[bool], se
 
     let mut temperature = Vec::with_capacity(height.len());
     let mut humidity = Vec::with_capacity(height.len());
+    let mut regional_altitude: Vec<f32> = height.iter().map(|h| h.max(0.0)).collect();
+    smooth(graph, &mut regional_altitude, ALTITUDE_SMOOTHING);
 
     for (i, &d) in graph.directions.iter().enumerate() {
         // Sine of the latitude.
         let latitude = d[1].abs();
         let altitude = height[i].max(0.0);
 
-        let t = 95.0 - 85.0 * latitude * latitude.sqrt() - LAPSE_RATE * altitude + 6.0 * temperature_noise.fbm([d[0] * 4.0, d[1] * 4.0, d[2] * 4.0], 3);
+        let t = 95.0 - 85.0 * latitude * latitude.sqrt() - LAPSE_RATE * regional_altitude[i] + 6.0 * temperature_noise.fbm([d[0] * 4.0, d[1] * 4.0, d[2] * 4.0], 3);
         temperature.push(t.clamp(0.0, 100.0));
 
         let moisture = if water[i] {
@@ -148,20 +172,8 @@ pub fn simulate(graph: &Graph, height: &[f32], ocean: &[bool], lake: &[bool], se
         humidity.push(h.clamp(0.0, 100.0));
     }
 
-    // Smooth out streaks from marching along single lines.
-    let mut smoothed = humidity.clone();
-    for _ in 0..6 {
-        for i in 0..humidity.len() {
-            let mut sum = humidity[i];
-            let mut count = 1.0;
-            for (n, _) in graph.neighbors_of(i) {
-                sum += humidity[n];
-                count += 1.0;
-            }
-            smoothed[i] = sum / count;
-        }
-        std::mem::swap(&mut humidity, &mut smoothed);
-    }
+    // Smooth out streaks from marching along single lines, and small wet and dry spots.
+    smooth(graph, &mut humidity, HUMIDITY_SMOOTHING);
 
     Climate { temperature, humidity }
 }

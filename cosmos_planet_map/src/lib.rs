@@ -57,6 +57,9 @@ pub struct MapSettings {
     pub seed: u64,
     /// Sea level: the `lp_radius` of the sea surface, in blocks.
     pub sea_level: f32,
+    /// How far above sea level the planet has room for terrain, in blocks: from the sea to the
+    /// edge of the planet's blocks.
+    pub max_height: f32,
 }
 
 impl MapSettings {
@@ -139,6 +142,22 @@ impl PlanetMapData {
     }
 }
 
+/// How far the terrain shader can raise the ground above the map's height (hills and crags), in
+/// blocks. See `terrain.wesl`.
+const DETAIL_HEADROOM: f32 = 100.0;
+
+/// `h`, squeezed smoothly so it never reaches `ceiling`. Heights below 80% of it are unchanged.
+fn soft_ceiling(h: f32, ceiling: f32) -> f32 {
+    // Planets too small for any relief still keep land just above the sea.
+    let ceiling = ceiling.max(1.0);
+    let knee = 0.8 * ceiling;
+    if h <= knee {
+        return h;
+    }
+    let room = ceiling - knee;
+    knee + room * ((h - knee) / room).tanh()
+}
+
 /// Generates a planet's map. Takes about a second for the largest planets.
 pub fn generate(settings: &MapSettings) -> PlanetMapData {
     let grid = CubeGrid { n: settings.resolution() };
@@ -152,7 +171,7 @@ pub fn generate(settings: &MapSettings) -> PlanetMapData {
     hydrology::erode(
         &graph,
         &mut height,
-        &tectonics.mountain,
+        &tectonics.uplift,
         &ocean,
         &hydrology::ErosionSettings {
             iterations: 60,
@@ -161,6 +180,13 @@ pub fn generate(settings: &MapSettings) -> PlanetMapData {
             uplift: 2.0,
         },
     );
+
+    // Mountains flatten out short of the edge of the planet's blocks, leaving room for the detail
+    // the terrain shader adds on top.
+    let ceiling = settings.max_height - DETAIL_HEADROOM;
+    for h in &mut height {
+        *h = soft_ceiling(*h, ceiling);
+    }
 
     // Small depressions silt up; only big ones stay as lakes.
     let flow = hydrology::route(&graph, &height, &ocean);
@@ -250,21 +276,41 @@ mod tests {
 
     #[test]
     fn resolution_scales_with_planet_size() {
-        let small = MapSettings { seed: 1, sea_level: 768.0 };
-        let large = MapSettings { seed: 1, sea_level: 6144.0 };
+        let small = MapSettings { seed: 1, sea_level: 768.0, max_height: 256.0 };
+        let large = MapSettings { seed: 1, sea_level: 6144.0, max_height: 2048.0 };
         assert_eq!(small.resolution(), MIN_RESOLUTION);
         assert_eq!(large.resolution(), MAX_RESOLUTION);
     }
 
     #[test]
+    fn soft_ceiling_keeps_low_ground_and_never_reaches_the_ceiling() {
+        assert_eq!(soft_ceiling(-150.0, 400.0), -150.0);
+        assert_eq!(soft_ceiling(300.0, 400.0), 300.0);
+        let mut last = soft_ceiling(320.0, 400.0);
+        for h in [350.0, 400.0, 600.0, 2000.0] {
+            let squeezed = soft_ceiling(h, 400.0);
+            assert!(squeezed > last && squeezed <= 400.0, "{h} -> {squeezed}");
+            last = squeezed;
+        }
+    }
+
+    #[test]
+    fn map_heights_leave_room_for_detail_below_the_planet_edge() {
+        let settings = MapSettings { seed: 3, sea_level: 1536.0, max_height: 512.0 };
+        let map = generate(&settings);
+        let highest = map.texels.iter().map(|t| t.height).fold(f32::MIN, f32::max);
+        assert!(highest <= settings.max_height - DETAIL_HEADROOM, "{highest}");
+    }
+
+    #[test]
     fn generation_is_deterministic() {
-        let settings = MapSettings { seed: 12345, sea_level: 900.0 };
+        let settings = MapSettings { seed: 12345, sea_level: 900.0, max_height: 300.0 };
         assert_eq!(generate(&settings), generate(&settings));
     }
 
     #[test]
     fn map_has_land_sea_and_rivers_reaching_water() {
-        let settings = MapSettings { seed: 99, sea_level: 1536.0 };
+        let settings = MapSettings { seed: 99, sea_level: 1536.0, max_height: 512.0 };
         let map = generate(&settings);
         let n = map.grid.n as isize;
 
@@ -328,7 +374,7 @@ mod river_lookup_tests {
 
     #[test]
     fn shaders_find_the_nearest_river_near_rivers() {
-        let map = generate(&MapSettings { seed: 1, sea_level: 3072.0 });
+        let map = generate(&MapSettings { seed: 1, sea_level: 3072.0, max_height: 1024.0 });
         let mut rng = Rng::new(5, 5);
         let mut misses = 0;
         let samples = 20_000;

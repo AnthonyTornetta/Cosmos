@@ -137,14 +137,25 @@ const TREE_FLAG: u32 = 0x02000000u;
 const TREE_LEAVES_FLAG: u32 = 0x04000000u;
 const TREE_SPECIES_SHIFT: u32 = 27u;
 
-/// Packs biome parameters (each in [0, 100]) into the format the CPU expects.
-fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32) -> u32 {
+/// Packs biome parameters (each in [0, 100]) and the rare patch (0 to 7) into the format the CPU
+/// expects (`unpack_biome`): each parameter in the low 7 bits of a byte, and the patch's three bits
+/// in the bytes' top bits.
+fn pack_biome_parameters(temperature: f32, humidity: f32, elevation_percent: f32, rare_patch: f32) -> u32 {
     let temperature_u32 = u32(clamp(temperature, 0.0, 99.999));
     let humidity_u32 = u32(clamp(humidity, 0.0, 99.999));
     let elevation_u32 = u32(clamp(elevation_percent, 0.0, 100.0));
+    let patch_u32 = u32(clamp(rare_patch, 0.0, 7.0));
+    let patch_bits = ((patch_u32 & 1u) << 7u) | ((patch_u32 & 2u) << 14u) | ((patch_u32 & 4u) << 21u);
 
-    // You only need 7 bits to store a number from 0 to 100, but I like << 8 better.
-    return (temperature_u32 << 16) | (humidity_u32 << 8) | elevation_u32;
+    return (temperature_u32 << 16) | (humidity_u32 << 8) | elevation_u32 | patch_bits;
+}
+
+/// The whole-number (elevation, humidity, temperature, rare patch) the CPU picks a biome for, from
+/// the same values given to `pack_biome_parameters`. The GPU picks biomes from these too, so both
+/// agree.
+fn biome_point(temperature: f32, humidity: f32, elevation_percent: f32, rare_patch: f32) -> vec4<f32> {
+    let packed = pack_biome_parameters(temperature, humidity, elevation_percent, 0.0);
+    return vec4(f32(packed & 0x7fu), f32((packed >> 8u) & 0x7fu), f32((packed >> 16u) & 0x7fu), f32(u32(clamp(rare_patch, 0.0, 7.0))));
 }
 
 // Nosie functions

@@ -4,7 +4,12 @@ use std::f32::consts::PI;
 
 use bevy::prelude::*;
 use bevy_rapier3d::na::clamp;
-use cosmos_core::{ecs::sets::FixedUpdateSet, netty::client::LocalPlayer, state::GameState, structure::ship::pilot::Pilot};
+use cosmos_core::{
+    ecs::sets::FixedUpdateSet,
+    netty::client::LocalPlayer,
+    state::GameState,
+    structure::{planet::Planet, ship::pilot::Pilot},
+};
 
 use crate::{
     rendering::MainCamera,
@@ -33,6 +38,38 @@ impl CameraHelper {
     fn reset(&mut self) {
         self.angle_x = 0.0;
         self.angle_y = 0.0;
+    }
+
+    /// The camera's rotation relative to the player
+    fn rotation(&self) -> Quat {
+        Quat::from_axis_angle(Vec3::Y, self.angle_y) * Quat::from_axis_angle(Vec3::X, self.angle_x)
+    }
+
+    /// Rotates the player so their up moves `amount` (0..=1) of the way towards `target_up`,
+    /// while keeping the direction the camera is looking in unchanged.
+    ///
+    /// Heading is folded into the player's body, and only pitch is left on the camera.
+    fn align_player_up(&mut self, player_transform: &mut Transform, target_up: Vec3, amount: f32) {
+        let view_forward = player_transform.rotation * self.rotation() * Vec3::NEG_Z;
+
+        // Build the fully aligned rotation directly (rather than via `Quat::from_rotation_arc`, which
+        // treats tiny differences as no rotation and so never quite finishes aligning).
+        let rotation = player_transform.rotation;
+        let forward = rotation * Vec3::NEG_Z;
+        let mut aligned_forward = forward.reject_from_normalized(target_up);
+        if aligned_forward.length_squared() < 1e-6 {
+            // Looking straight along the target up - tip forwards/backwards onto the plane instead.
+            aligned_forward = -forward.dot(target_up).signum() * (rotation * Vec3::Y);
+        }
+        let aligned = Transform::IDENTITY.looking_to(aligned_forward, target_up).rotation;
+        let rotation = rotation.slerp(aligned, amount).normalize();
+
+        let local_forward = rotation.inverse() * view_forward;
+        let yaw = f32::atan2(-local_forward.x, -local_forward.z);
+
+        player_transform.rotation = (rotation * Quat::from_rotation_y(yaw)).normalize();
+        self.angle_y = 0.0;
+        self.angle_x = local_forward.y.clamp(-1.0, 1.0).asin().clamp(-PI / 2.0 + 0.001, PI / 2.0 - 0.001);
     }
 }
 
@@ -73,8 +110,7 @@ fn process_player_camera(
 
             camera_helper.rotate_player(&mut player_trans);
 
-            camera_transform.rotation =
-                Quat::from_axis_angle(Vec3::Y, camera_helper.angle_y) * Quat::from_axis_angle(Vec3::X, camera_helper.angle_x);
+            camera_transform.rotation = camera_helper.rotation();
 
             // let left_over = camera_transform.rotation.angle_between(Quat::from_axis_angle(Vec3::Y, MAX_RADIANS));
             //
@@ -109,17 +145,54 @@ fn adjust_player_to_face_camera(
         return;
     };
 
-    cam_t.rotation = Quat::from_axis_angle(Vec3::Y, cam_helper.angle_y) * Quat::from_axis_angle(Vec3::X, cam_helper.angle_x);
-
-    local_t.rotation *= cam_t.rotation;
+    local_t.rotation *= cam_helper.rotation();
     cam_t.rotation = Quat::IDENTITY;
     cam_helper.reset();
+}
+
+/// When the player is inside a structure they're aligned to (such as walking around a ship), rotates
+/// them so their up matches the structure's alignment axis. Without this, a player who entered the
+/// ship while floating at an angle would stay tilted relative to it.
+///
+/// Planets are handled separately in [`align_player`].
+fn align_player_to_parent_structure(
+    mut q_player: Query<(&mut Transform, &ChildOf, &PlayerAlignment), (With<LocalPlayer>, Without<Pilot>, Without<MainCamera>)>,
+    mut q_camera: Query<(&mut Transform, &mut CameraHelper), With<MainCamera>>,
+    q_planet: Query<(), With<Planet>>,
+) {
+    // Smoothly roll into place, but snap once close enough so it actually finishes.
+    const ALIGN_SPEED: f32 = 0.3;
+    const SNAP_RADIANS: f32 = 0.01;
+    const ALIGNED_EPSILON: f32 = 1e-5;
+
+    let Ok((mut player_trans, child_of, alignment)) = q_player.single_mut() else {
+        return;
+    };
+
+    if alignment.aligned_to != child_of.parent() || q_planet.contains(alignment.aligned_to) {
+        return;
+    }
+
+    let target_up = alignment.axis.as_vec3();
+    if player_trans.up().abs_diff_eq(target_up, ALIGNED_EPSILON) {
+        return;
+    }
+    let angle = player_trans.up().angle_between(target_up);
+
+    let Ok((mut cam_trans, mut cam_helper)) = q_camera.single_mut() else {
+        return;
+    };
+
+    let amount = if angle < SNAP_RADIANS { 1.0 } else { ALIGN_SPEED };
+    cam_helper.align_player_up(&mut player_trans, target_up, amount);
+    cam_trans.rotation = cam_helper.rotation();
 }
 
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         FixedUpdate,
-        process_player_camera
+        (align_player_to_parent_structure, process_player_camera)
+            .chain()
             .in_set(FixedUpdateSet::Main)
             .after(align_player)
             .run_if(in_state(GameState::Playing)),
@@ -135,6 +208,35 @@ pub(super) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aligning_to_structure_keeps_view_direction_and_converges() {
+        for initial in [
+            Quat::from_euler(EulerRot::XYZ, 0.7, -1.3, 2.1),
+            Quat::from_euler(EulerRot::XYZ, -2.5, 0.4, -0.9),
+            Quat::from_rotation_x(PI - 0.2),
+            // Looking straight up
+            Quat::from_rotation_x(PI / 2.0),
+        ] {
+            let mut player = Transform::from_rotation(initial);
+            let mut helper = CameraHelper {
+                angle_y: 0.5,
+                angle_x: -0.3,
+            };
+            let view = (initial * helper.rotation() * Vec3::NEG_Z).normalize();
+
+            for _ in 0..40 {
+                helper.align_player_up(&mut player, Vec3::Y, 0.3);
+                let new_view = player.rotation * helper.rotation() * Vec3::NEG_Z;
+                assert!(new_view.abs_diff_eq(view, 1e-3), "{new_view:?} != {view:?}");
+                assert_eq!(helper.angle_y, 0.0);
+            }
+
+            helper.align_player_up(&mut player, Vec3::Y, 1.0);
+            assert!(player.up().abs_diff_eq(Vec3::Y, 1e-5), "{initial:?} {:?}", player.up());
+            assert!((player.rotation.length() - 1.0).abs() < 1e-5);
+        }
+    }
 
     #[test]
     fn camera_yaw_turns_about_local_up_on_every_rotated_face() {

@@ -1,0 +1,24 @@
+{
+    "texture": {
+        "Sides": {
+            "right": {
+                "Single": "cosmos:cherry_log_side"
+            },
+            "left": {
+                "Single": "cosmos:cherry_log_side"
+            },
+            "front": {
+                "Single": "cosmos:cherry_log_side"
+            },
+            "back": {
+                "Single": "cosmos:cherry_log_side"
+            },
+            "top": {
+                "Single": "cosmos:cherry_log_top_bottom"
+            },
+            "bottom": {
+                "Single": "cosmos:cherry_log_top_bottom"
+            }
+        }
+    }
+}

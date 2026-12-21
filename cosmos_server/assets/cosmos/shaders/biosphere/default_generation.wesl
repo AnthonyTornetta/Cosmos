@@ -49,7 +49,7 @@ fn default_generate_surface(
     surface_point: vec3<f32>,
 ) -> SurfaceNode {
     let shape = calculate_surface(surface_point, param.terrain_seed, param.sea_level.y, param.map, param.scale.x);
-    return SurfaceNode(shape.surface_radius, shape.temperature, shape.humidity, shape.elevation, shape.water_radius, 0.0);
+    return SurfaceNode(shape.surface_radius, shape.temperature, shape.humidity, shape.elevation, shape.water_radius, 0.0, shape.rare_patch);
 }
 
 // Near-surface 3D shape: overhangs on steep slopes and caves below the surface.
@@ -203,7 +203,7 @@ fn default_generate_voxel(
 
     var biome_data = 0u;
     if depth_here >= 0 {
-        biome_data = pack_biome_parameters(surface.temperature, surface.humidity, surface.elevation);
+        biome_data = pack_biome_parameters(surface.temperature, surface.humidity, surface.elevation, surface.rare_patch);
     } else if fastfloor_i(lp_radius(coords_vec3)) <= fastfloor_i(surface.water_radius) {
         // Same rule the sea always used: a block is water if its distance, rounded down, is at
         // most the water surface's, rounded down.
@@ -244,7 +244,7 @@ fn tree_at(param: GenerationParams, chunk: u32, center: vec3<f32>) -> u32 {
             let species = u32(anchor.water_radius);
             let part = tree_part_at(species, hash, column - tree_column(hash, cell), height - anchor.surface_radius, scale);
             if part != PART_NONE {
-                var data = TREE_FLAG | (species << TREE_SPECIES_SHIFT) | pack_biome_parameters(anchor.temperature, anchor.humidity, anchor.elevation);
+                var data = TREE_FLAG | (species << TREE_SPECIES_SHIFT) | pack_biome_parameters(anchor.temperature, anchor.humidity, anchor.elevation, anchor.rare_patch);
                 if part == PART_LEAVES {
                     data |= TREE_LEAVES_FLAG;
                 }

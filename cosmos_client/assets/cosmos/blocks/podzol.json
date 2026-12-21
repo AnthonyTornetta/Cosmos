@@ -1,0 +1,27 @@
+{
+    "lod_texture": {
+        "Single": "cosmos:podzol_top"
+    },
+    "texture": {
+        "Sides": {
+            "left": {
+                "Single": "cosmos:podzol_side"
+            },
+            "right": {
+                "Single": "cosmos:podzol_side"
+            },
+            "front": {
+                "Single": "cosmos:podzol_side"
+            },
+            "back": {
+                "Single": "cosmos:podzol_side"
+            },
+            "top": {
+                "Single": "cosmos:podzol_top"
+            },
+            "bottom": {
+                "Single": "cosmos:dirt"
+            }
+        }
+    }
+}

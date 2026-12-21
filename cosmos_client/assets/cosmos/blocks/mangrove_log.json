@@ -1,0 +1,24 @@
+{
+    "texture": {
+        "Sides": {
+            "right": {
+                "Single": "cosmos:mangrove_log_side"
+            },
+            "left": {
+                "Single": "cosmos:mangrove_log_side"
+            },
+            "front": {
+                "Single": "cosmos:mangrove_log_side"
+            },
+            "back": {
+                "Single": "cosmos:mangrove_log_side"
+            },
+            "top": {
+                "Single": "cosmos:mangrove_log_top_bottom"
+            },
+            "bottom": {
+                "Single": "cosmos:mangrove_log_top_bottom"
+            }
+        }
+    }
+}

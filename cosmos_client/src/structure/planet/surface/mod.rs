@@ -557,6 +557,7 @@ impl MeshingRegistries {
                                     ideal_humidity: s.humidity.clamp(0.0, 99.9),
                                     ideal_elevation: s.elevation.clamp(0.0, 100.0),
                                 },
+                                s.rare_patch as u8,
                                 &biomes,
                             )
                         };

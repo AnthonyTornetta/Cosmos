@@ -1,0 +1,24 @@
+{
+    "texture": {
+        "Sides": {
+            "right": {
+                "Single": "cosmos:spruce_log_side"
+            },
+            "left": {
+                "Single": "cosmos:spruce_log_side"
+            },
+            "front": {
+                "Single": "cosmos:spruce_log_side"
+            },
+            "back": {
+                "Single": "cosmos:spruce_log_side"
+            },
+            "top": {
+                "Single": "cosmos:spruce_log_top_bottom"
+            },
+            "bottom": {
+                "Single": "cosmos:spruce_log_top_bottom"
+            }
+        }
+    }
+}

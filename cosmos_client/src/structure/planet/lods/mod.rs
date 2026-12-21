@@ -26,7 +26,7 @@ use cosmos_core::{
             Planet,
             biosphere::Biosphere,
             generation::{
-                biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                biome::{Biome, unpack_biome, BiosphereBiomesRegistry},
                 planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{BiosphereShaderWorker, GenerationParams, N_CHUNKS, PlanetTerrainSeed, TerrainData, U32Vec4},
             },
@@ -768,14 +768,6 @@ fn generate_player_lods(
     }
 }
 
-/// The biome parameters packed in `TerrainData::data`: `temperature << 16 | humidity << 8 | elevation`.
-fn biome_parameters(data: u32) -> BiomeParameters {
-    BiomeParameters {
-        ideal_elevation: (data & 0xFF) as f32,
-        ideal_humidity: ((data >> 8) & 0xFF) as f32,
-        ideal_temperature: ((data >> 16) & 0xFF) as f32,
-    }
-}
 
 fn generate_chunk_from_gpu_data(
     needs_generated_chunk: NeedsGeneratedChunk,
@@ -821,7 +813,8 @@ fn generate_chunk_from_gpu_data(
 
                 let coords = ChunkBlockCoordinate::new(x as CoordinateType, y as CoordinateType, z as CoordinateType).unwrap();
                 if value.depth >= 0 {
-                    let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), biomes);
+                    let (params, patch) = unpack_biome(value.data);
+                    let ideal_biome = biosphere_biomes.ideal_biome_for(params, patch, biomes);
 
                     let block_layers = ideal_biome.block_layers();
 
@@ -829,7 +822,8 @@ fn generate_chunk_from_gpu_data(
 
                     chunk.set_block_at(coords, block, face.into());
                 } else if let Some((species, part)) = value.tree_part() {
-                    let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), biomes);
+                    let (params, patch) = unpack_biome(value.data);
+                    let ideal_biome = biosphere_biomes.ideal_biome_for(params, patch, biomes);
                     if let Some(block) = ideal_biome.tree_block(species, part) {
                         chunk.set_block_at(coords, block, face.into());
                     }
@@ -1083,7 +1077,7 @@ pub(super) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cosmos_core::structure::{dynamic_structure::DynamicStructure, planet::generation::block_layers::BlockLayers};
+    use cosmos_core::structure::{dynamic_structure::DynamicStructure, planet::generation::{biome::{BiomeParameters, BiomeRange}, block_layers::BlockLayers}};
 
     fn test_key(n: u32) -> LodKey {
         LodKey {
@@ -1271,6 +1265,7 @@ mod tests {
                 ideal_humidity: 50.0,
                 ideal_temperature: 50.0,
             },
+            BiomeRange::ANY,
         );
         planet_biomes.construct_lookup_table();
         let mut biosphere_biomes = Registry::new("cosmos:biosphere_biomes");

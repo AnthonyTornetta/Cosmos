@@ -9,6 +9,7 @@
 
 import package::cosmos::shaders::biosphere::generation_utils::{
     GenerationParams,
+    biome_point,
     lp_radius,
 };
 
@@ -18,10 +19,9 @@ import package::cosmos::shaders::biosphere::planet_map::{
 
 import package::cosmos::shaders::biosphere::trees::{
     canopy_cover,
-    tree_density,
     tree_hash,
     tree_random,
-    tree_species,
+    woods,
 };
 
 import package::cosmos::shaders::biosphere::surface_lattice::{
@@ -35,6 +35,10 @@ import package::cosmos::shaders::biosphere::surface_lattice::{
 
 // generate_imports
 
+// The biosphere's biomes and the trees they grow (see `biome_rules.rs`), as
+// `biome_trees(param, biome_point, r) -> vec2(species, density)`.
+// generate_biome_rules
+
 /// Must match `PATCH_NODES` and `MAX_PATCHES` in `cosmos_client/src/structure/planet/surface/worker.rs`.
 const PATCH_NODES: u32 = 34;
 const MAX_PATCHES: u32 = 64;
@@ -42,13 +46,13 @@ const MAX_PATCHES: u32 = 64;
 /// The column's top is found like the voxel world defines it: the highest point where
 /// `lp_radius(p) <= terrain radius in p's direction`. Search downward from above the highest
 /// possible terrain in steps of `SEARCH_STEP` blocks, then bisect the step that crosses the surface.
-const SEARCH_STEP: f32 = 32.0;
+const SEARCH_STEP: f32 = 48.0;
 /// Columns that lean far from radial (near cube edges) cover the terrain's height range in a
 /// longer stretch, so allow plenty of steps.
 const MAX_SEARCH_STEPS: u32 = 64;
-const BISECTION_STEPS: u32 = 7;
+const BISECTION_STEPS: u32 = 8;
 /// Terrain is never more than this far above / below sea level (see `terrain.wesl`).
-const MAX_HEIGHT_ABOVE_SEA: f32 = 420.0;
+const MAX_HEIGHT_ABOVE_SEA: f32 = 1000.0;
 const MAX_DEPTH_BELOW_SEA: f32 = 300.0;
 
 struct PatchParams {
@@ -88,11 +92,11 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     if patch_count == 0xffffffffu {
         // Never runs. Binding 5 (`columns`) is only used by voxel generation, but the patch
         // worker binds a placeholder there so the map can use the same binding numbers.
-        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0, 0.0);
+        columns[0] = SurfaceNode(f32(touch_planet_map()), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
-    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var solid_surface = SurfaceNode(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     let top = height_at_radius(uv.x, uv.y, sea_level + MAX_HEIGHT_ABOVE_SEA);
     let bottom = height_at_radius(uv.x, uv.y, max(sea_level - MAX_DEPTH_BELOW_SEA, 1.0));
@@ -164,11 +168,13 @@ fn main(@builtin(global_invocation_id) invocation_id: vec3<u32>) {
     // there) get a canopy instead. Which ones is random but fixed for each column.
     surface.trees = 0.0;
     if height > 0.0 && surface.water_radius <= height {
-        let species = tree_species(surface.temperature, surface.humidity);
-        let position = from_face_space(vec3(uv, sign * height), axis);
-        let cover = canopy_cover(species, tree_density(species, surface.humidity, position, param.terrain_seed));
         let column = vec2<i32>(floor(uv / patch_params.region.z));
-        if tree_random(tree_hash(param.terrain_seed, face, column), 7u) < cover {
+        let hash = tree_hash(param.terrain_seed, face, column);
+        let trees = biome_trees(param, biome_point(surface.temperature, surface.humidity, surface.elevation, surface.rare_patch), tree_random(hash, 8u));
+        let species = u32(trees.x);
+        let position = from_face_space(vec3(uv, sign * height), axis);
+        let cover = canopy_cover(species, trees.y * woods(position, param.terrain_seed));
+        if tree_random(hash, 7u) < cover {
             surface.trees = f32(species);
         }
     }

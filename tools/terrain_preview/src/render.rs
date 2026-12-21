@@ -443,7 +443,7 @@ fn trace(
 /// A top-down close-up of part of one face, with contour lines every `contour` blocks (0 = none).
 ///
 /// Pixel (x, y) is face coordinate `corner + (x, y + 0.5) / res * span`. Slopes are measured on
-/// the real 3D surface relative to `up`.
+/// the real 3D surface relative to `up`. `colors`, if given, replace the height colors on land.
 #[allow(clippy::too_many_arguments)]
 pub fn patch(
     heights: &[f32],
@@ -455,6 +455,7 @@ pub fn patch(
     sea_level: f32,
     contour: f32,
     up: Up,
+    colors: Option<&[[f32; 3]]>,
 ) -> Image {
     let r = res as usize;
     let mut image = Image::new(r, r);
@@ -479,7 +480,11 @@ pub fn patch(
                 point(x, y.saturating_sub(1)),
                 p,
             );
-            let mut color = shaded_color(h, normal, up.at(p));
+            let mut color = match colors {
+                // Land only: the sea keeps its depth colors.
+                Some(colors) if h >= 0.0 => colors[y * r + x].map(|c| c * shade(normal, up.at(p))),
+                _ => shaded_color(h, normal, up.at(p)),
+            };
             let w = water[y * r + x];
             if h >= 0.0 && w > h {
                 // Lakes and rivers above sea level.

@@ -106,7 +106,9 @@ fn compile_module(root: &Path, name: &str) -> String {
     }
 }
 
-pub fn compile(out_dir: &Path) -> CompiledShaders {
+/// `species`, if set, makes every grass biome with trees grow only that species (numbered as in
+/// `trees.wesl`), densely, to look at its shape.
+pub fn compile(out_dir: &Path, species: Option<u32>) -> CompiledShaders {
     let root = out_dir.join("wesl");
     let _ = fs::remove_dir_all(&root);
     let biosphere_root = root.join("cosmos/shaders/biosphere");
@@ -121,18 +123,42 @@ pub fn compile(out_dir: &Path) -> CompiledShaders {
         .collect();
     biospheres.sort();
 
+    // Only the grass biosphere's biomes are copied here; the others grow no trees in previews.
+    let rules: Vec<(u32, Vec<_>)> = biospheres
+        .iter()
+        .enumerate()
+        .map(|(id, name)| {
+            let rules = if name == "grass" {
+                let mut rules: Vec<_> = crate::biomes::grass().into_iter().map(|(rule, _)| rule).collect();
+                if let Some(species) = species {
+                    for rule in rules.iter_mut().filter(|r| r.tree_density > 0.0) {
+                        rule.trees = vec![(species, 1.0)];
+                        rule.tree_density = 0.9;
+                    }
+                }
+                rules
+            } else {
+                vec![]
+            };
+            (id as u32, rules)
+        })
+        .collect();
+    let biome_rules = crate::biomes::biome_rules::biospheres_wgsl(&rules);
+
     let main_text = fs::read_to_string(biosphere_root.join("main.wesl")).unwrap();
     let (imports, switch) = biosphere_switch(&biospheres, "surface");
     let game_main = main_text
         .replace("// generate_imports", &imports)
-        .replace("// generate_biosphere_switch", &switch);
+        .replace("// generate_biosphere_switch", &switch)
+        .replace("// generate_biome_rules", &biome_rules);
     fs::write(root.join("game_main.wesl"), game_main).unwrap();
 
     let patches_text = fs::read_to_string(biosphere_root.join("surface_patches.wesl")).unwrap();
     let (imports, switch) = biosphere_switch(&biospheres, "surface");
     let game_patches = patches_text
         .replace("// generate_imports", &imports)
-        .replace("// generate_biosphere_switch", &switch);
+        .replace("// generate_biosphere_switch", &switch)
+        .replace("// generate_biome_rules", &biome_rules);
     fs::write(root.join("game_patches.wesl"), game_patches).unwrap();
 
     let (imports, switch) = biosphere_switch(&biospheres, "preview[idx]");

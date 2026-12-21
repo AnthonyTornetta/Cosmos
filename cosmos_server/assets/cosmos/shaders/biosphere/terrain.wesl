@@ -26,10 +26,12 @@ struct SurfaceShape {
     surface_radius: f32,
     /// Distance (measured the same way) to the surface of any water here: the sea, a lake or a river.
     water_radius: f32,
-    /// Biome elevation parameter in [0, 100]. 50 is sea level, and each point is 20 blocks.
+    /// Biome elevation parameter in [0, 100] (see `elevation_for_height`). 50 is sea level.
     elevation: f32,
     temperature: f32,
     humidity: f32,
+    /// The rare biome patch here (see `rare_patch_at`), 0 for none.
+    rare_patch: f32,
 }
 
 /// Peak amplitude of hills in the roughest regions.
@@ -38,7 +40,7 @@ const HILL_HEIGHT: f32 = 26.0;
 const CRAG_HEIGHT: f32 = 90.0;
 
 /// Terrain stays within these bounds (see `surface_patches.wesl` and the client's quadtree).
-const MAX_HEIGHT_ABOVE_SEA: f32 = 419.0;
+const MAX_HEIGHT_ABOVE_SEA: f32 = 999.0;
 const MAX_DEPTH_BELOW_SEA: f32 = 299.0;
 
 /// How far a river's valley reaches beyond its banks, at most. Rivers are found through the map
@@ -49,8 +51,51 @@ const MAX_VALLEY_REACH: f32 = 30.0;
 /// next to a lake is never lower than its surface on the map, but hills can dip this far.
 const LAKE_RIM_DROP: f32 = 40.0;
 
-/// Elevation-parameter points per block of height (see `SurfaceShape::elevation`).
-const ELEVATION_PER_BLOCK: f32 = 0.05;
+/// Within this many blocks of sea level, the biome elevation parameter changes by a point per
+/// block, so biomes can follow the shore. Farther up or down it's `ELEVATION_PER_BLOCK`.
+///
+/// Must match `biome_rules.rs`.
+const SHORE_BLOCKS: f32 = 10.0;
+const ELEVATION_PER_BLOCK: f32 = 0.04;
+/// How far noise moves the height biomes are picked for up or down on high ground, in blocks.
+const ELEVATION_WIGGLE: f32 = 30.0;
+
+/// Beaches reach this many blocks above the sea (`BEACH_TOP` in `grass_biosphere.rs`).
+const BEACH_HEIGHT: f32 = 4.0;
+
+/// How far noise moves temperature and humidity (0 to 100) up or down, and the size of its
+/// features in blocks, so biome borders aren't smooth curves.
+const CLIMATE_WIGGLE: f32 = 3.0;
+const CLIMATE_WIGGLE_SIZE: f32 = 400.0;
+
+/// Rare biome patches (see `BiomeRange::rare_patch`): each kind is where its own noise field is
+/// above `RARE_PATCH_THRESHOLD`, which happens in blobs a few hundred blocks across, around one per
+/// `RARE_PATCH_SIZE` blocks.
+const RARE_PATCH_SIZE: f32 = 1800.0;
+const RARE_PATCH_THRESHOLD: f32 = 0.75;
+/// How many kinds of patches there are (1 to `RARE_PATCH_KINDS`, at most 7).
+const RARE_PATCH_KINDS: u32 = 4u;
+
+/// The biome elevation parameter (0 to 100, 50 is sea level) for terrain `height` blocks above
+/// sea level. Must match `elevation_for_height` in `biome_rules.rs`.
+fn elevation_for_height(height: f32) -> f32 {
+    let beyond = max(abs(height) - SHORE_BLOCKS, 0.0);
+    let near = clamp(height, -SHORE_BLOCKS, SHORE_BLOCKS);
+    return clamp(50.0 + near + sign(height) * beyond * ELEVATION_PER_BLOCK, 0.0, 100.0);
+}
+
+/// The kind of rare biome patch at `p` (seeded, see `calculate_surface`), or 0 outside patches.
+fn rare_patch_at(p: vec3<f32>) -> f32 {
+    let q = p * (1.0 / RARE_PATCH_SIZE);
+    for (var kind = 1u; kind <= RARE_PATCH_KINDS; kind++) {
+        // Each kind's field is the same noise far away, so they're unrelated.
+        let o = vec3(1731.7, -913.3, 2711.9) * f32(kind) + vec3(0.0, 377.7 * f32(kind * kind), 0.0);
+        if noise(q.x + o.x, q.y + o.y, q.z + o.z) >= RARE_PATCH_THRESHOLD {
+            return f32(kind);
+        }
+    }
+    return 0.0;
+}
 
 /// Plain fractal noise in about [-1, 1].
 fn fbm(p: vec3<f32>, octaves: i32) -> f32 {
@@ -145,7 +190,8 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     // Hills everywhere, stronger in rough regions and on land. Finest octave is about 8 blocks.
     let land = smoothstep(-6.0, 6.0, h);
     let roughness = smoothstep(-0.45, 0.35, fbm(p * (1.0 / 1800.0) + vec3(97.0, 13.0, -340.0), 3));
-    h += HILL_HEIGHT * mix(0.15, 1.0, roughness) * mix(0.3, 1.0, land) * eroded_fbm(p * (1.0 / 300.0), up, 6);
+    let hills = HILL_HEIGHT * mix(0.15, 1.0, roughness) * mix(0.3, 1.0, land) * eroded_fbm(p * (1.0 / 300.0), up, 6);
+    h += hills;
 
     // Crags and ridges on the map's mountains. They scale with `mountain`, which fades smoothly to
     // exactly 0, so they never start with a step.
@@ -195,6 +241,19 @@ fn calculate_surface(surface_point: vec3<f32>, seed: vec4<u32>, sea_level: f32, 
     }
 
     h = clamp(h, -MAX_DEPTH_BELOW_SEA, MAX_HEIGHT_ABOVE_SEA);
-    let elevation = clamp(50.0 + h * ELEVATION_PER_BLOCK, 0.0, 100.0);
-    return SurfaceShape(sea_level + h, sea_level + water, elevation, info.temperature, info.humidity);
+    // Up high, biomes are picked by whole elevation points (25 blocks each), so the treeline and
+    // snowline would follow contour lines. Noise makes them ragged. It fades in well above the
+    // shore, so the beaches stay put.
+    let q = p * (1.0 / 60.0);
+    let ragged = ELEVATION_WIGGLE * smoothstep(60.0, 140.0, h) * noise(q.x - 211.0, q.y + 47.0, q.z + 389.0);
+    // Biomes follow the land's shape without its small hills, so a hill doesn't poke out of a swamp
+    // or into the next biome up. Right by the shore they follow the ground itself, for beaches.
+    let biome_height = h - hills * smoothstep(BEACH_HEIGHT, BEACH_HEIGHT + 16.0, h);
+    let elevation = elevation_for_height(biome_height + ragged);
+    // The climate is smooth across the map's texels, so biome borders would be smooth curves.
+    // Noise makes them interlock.
+    let c = p * (1.0 / CLIMATE_WIGGLE_SIZE);
+    let temperature = info.temperature + CLIMATE_WIGGLE * noise(c.x + 91.0, c.y - 403.0, c.z + 17.0);
+    let humidity = info.humidity + CLIMATE_WIGGLE * noise(c.x - 233.0, c.y + 59.0, c.z - 811.0);
+    return SurfaceShape(sea_level + h, sea_level + water, elevation, temperature, humidity, rare_patch_at(p));
 }

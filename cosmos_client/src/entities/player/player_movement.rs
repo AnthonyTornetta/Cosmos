@@ -73,8 +73,13 @@ fn check_grounded(
     }
 }
 
-fn add_alignment(mut commands: Commands, q_player: Query<(Entity, &ChildOf), (With<LocalPlayer>, Without<PlayerAlignment>)>) {
-    for (ent, child_of) in q_player.iter() {
+fn add_alignment(mut commands: Commands, q_player: Query<(Entity, &ChildOf, Option<&PlayerAlignment>), With<LocalPlayer>>) {
+    for (ent, child_of, alignment) in q_player.iter() {
+        // A stale alignment (e.g. from the planet the player just left) must be replaced with the new parent.
+        if alignment.is_some_and(|a| a.aligned_to == child_of.parent()) {
+            continue;
+        }
+
         commands.entity(ent).insert(PlayerAlignment {
             axis: Default::default(),
             aligned_to: child_of.parent(),

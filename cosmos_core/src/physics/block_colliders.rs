@@ -6,7 +6,10 @@ use bevy::prelude::*;
 use bevy_rapier3d::prelude::Collider;
 
 use crate::{
-    block::{Block, blocks::COLORS},
+    block::{
+        Block,
+        blocks::{COLORS, PLANTS},
+    },
     registry::{Registry, create_registry, identifiable::Identifiable},
 };
 
@@ -196,16 +199,18 @@ fn register_custom_colliders(blocks: Res<Registry<Block>>, mut registry: ResMut<
 
     const EPSILON: f32 = 0.001;
 
-    if blocks.contains("cosmos:short_grass") {
-        registry.register(BlockCollider::new(
-            BlockColliderType::Custom(vec![CustomCollider {
-                collider: Collider::cuboid(0.5, 0.2, 0.5),
-                mode: BlockColliderMode::SensorCollider,
-                rotation: Quat::IDENTITY,
-                offset: Vec3::new(0.0, -(0.5 - 0.2), 0.0),
-            }]),
-            "cosmos:short_grass",
-        ));
+    for plant in PLANTS {
+        if blocks.contains(plant) {
+            registry.register(BlockCollider::new(
+                BlockColliderType::Custom(vec![CustomCollider {
+                    collider: Collider::cuboid(0.5, 0.2, 0.5),
+                    mode: BlockColliderMode::SensorCollider,
+                    rotation: Quat::IDENTITY,
+                    offset: Vec3::new(0.0, -(0.5 - 0.2), 0.0),
+                }]),
+                plant,
+            ));
+        }
     }
 
     for color in COLORS {

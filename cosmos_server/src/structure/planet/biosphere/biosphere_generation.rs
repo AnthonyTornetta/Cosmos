@@ -16,7 +16,7 @@ use cosmos_core::{
         planet::{
             Planet,
             generation::{
-                biome::{Biome, BiomeParameters, BiosphereBiomesRegistry},
+                biome::{Biome, BiosphereBiomesRegistry, Decoration, unpack_biome},
                 planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{
                     BiosphereShaderWorker, ChunkData, ChunkDataSlice, GenerationParams, GpuPermutationTable, N_CHUNKS, PlanetTerrainSeed,
@@ -101,15 +101,6 @@ fn read_gpu_data(
     }
 }
 
-/// The biome parameters packed in `TerrainData::data`: `temperature << 16 | humidity << 8 | elevation`.
-fn biome_parameters(data: u32) -> BiomeParameters {
-    BiomeParameters {
-        ideal_elevation: (data & 0xFF) as f32,
-        ideal_humidity: ((data >> 8) & 0xFF) as f32,
-        ideal_temperature: ((data >> 16) & 0xFF) as f32,
-    }
-}
-
 pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
     mut ev_reader: MessageMutator<DoneGeneratingChunkMessage>,
     chunk_data: Res<ChunkData>,
@@ -160,7 +151,8 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                     let value = chunk_data[idx];
 
                     if value.depth >= 0 {
-                        let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), &biome_registry);
+                        let (params, patch) = unpack_biome(value.data);
+                        let ideal_biome = biosphere_biomes.ideal_biome_for(params, patch, &biome_registry);
 
                         let biome_id = ideal_biome.id();
                         // biome_ids[idx] = biome_id;
@@ -180,7 +172,8 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
                             face.into(),
                         );
                     } else if let Some((species, part)) = value.tree_part() {
-                        let ideal_biome = biosphere_biomes.ideal_biome_for(biome_parameters(value.data), &biome_registry);
+                        let (params, patch) = unpack_biome(value.data);
+                        let ideal_biome = biosphere_biomes.ideal_biome_for(params, patch, &biome_registry);
                         if let Some(block) = ideal_biome.tree_block(species, part) {
                             included_biomes.insert(ideal_biome.id());
                             let block_relative_coord = needs_generated_chunk.chunk_pos + Vec3::new(x as f32, y as f32, z as f32);
@@ -207,6 +200,14 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
             }
         }
 
+        decorate(
+            &mut needs_generated_chunk.chunk,
+            needs_generated_chunk.chunk_pos,
+            chunk_data,
+            biosphere_biomes,
+            &biome_registry,
+        );
+
         ev_writer.write(GenerateChunkFeaturesMessage {
             included_biomes,
             // biome_ids,
@@ -215,6 +216,92 @@ pub(crate) fn generate_chunks_from_gpu_data<T: BiosphereMarkerComponent>(
         });
 
         structure.set_chunk(needs_generated_chunk.chunk);
+    }
+}
+
+/// A random number in [0, 1) for block `coords` (planet-relative), number `k` of those it needs.
+fn block_random(coords: [i64; 3], k: u64) -> f32 {
+    // SplitMix64 of the coordinates.
+    let mut x = (coords[0] as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (coords[1] as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (coords[2] as u64).wrapping_mul(0x1656_67B1_9E37_79F9)
+        ^ k.wrapping_mul(0x27D4_EB2F_1656_67C5);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Scatters each biome's decorations on a newly generated chunk's ground: on (or in place of) top
+/// blocks with air above them in the same chunk. Which go where only depends on the blocks'
+/// coordinates.
+fn decorate(
+    chunk: &mut Chunk,
+    chunk_pos: Vec3,
+    chunk_data: &[TerrainData],
+    biosphere_biomes: &BiosphereBiomesRegistry,
+    biomes: &Registry<Biome>,
+) {
+    let in_chunk = |c: [i64; 3]| -> Option<ChunkBlockCoordinate> {
+        let range = 0..CHUNK_DIMENSIONS as i64;
+        (range.contains(&c[0]) && range.contains(&c[1]) && range.contains(&c[2]))
+            .then(|| ChunkBlockCoordinate::new(c[0] as CoordinateType, c[1] as CoordinateType, c[2] as CoordinateType).unwrap())
+    };
+
+    for z in 0..CHUNK_DIMENSIONS_USIZE {
+        for y in 0..CHUNK_DIMENSIONS_USIZE {
+            for x in 0..CHUNK_DIMENSIONS_USIZE {
+                let value = chunk_data[flatten(x, y, z, CHUNK_DIMENSIONS_USIZE, CHUNK_DIMENSIONS_USIZE)];
+                if value.depth != 0 {
+                    continue;
+                }
+
+                let local = [x as i64, y as i64, z as i64];
+                let world = (chunk_pos + Vec3::new(x as f32, y as f32, z as f32)).round();
+                let world = [world.x as i64, world.y as i64, world.z as i64];
+                let face = Planet::planet_face_relative(chunk_pos + Vec3::new(x as f32, y as f32, z as f32));
+                let up = face.direction().to_coordinates();
+                let up = [up.x, up.y, up.z];
+                let step = |from: [i64; 3], by: [i64; 3]| [from[0] + by[0], from[1] + by[1], from[2] + by[2]];
+
+                let Some(above) = in_chunk(step(local, up)) else {
+                    continue;
+                };
+                if chunk.has_block_at(above) {
+                    continue;
+                }
+
+                let (params, patch) = unpack_biome(value.data);
+                let biome = biosphere_biomes.ideal_biome_for(params, patch, biomes);
+                let Some(decoration) = biome.decoration(block_random(world, 0)) else {
+                    continue;
+                };
+
+                let ground = in_chunk(local).expect("Inside the chunk");
+                match decoration {
+                    Decoration::Plant(block) => chunk.set_block_at(above, block, face.into()),
+                    Decoration::Ground(block) => chunk.set_block_at(ground, block, face.into()),
+                    Decoration::Boulder(block) => {
+                        chunk.set_block_at(above, block, face.into());
+                        // A block or two more: on top, and to one side.
+                        let sides: Vec<[i64; 3]> = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+                            .into_iter()
+                            .filter(|d| d[0] * up[0] + d[1] * up[1] + d[2] * up[2] == 0)
+                            .collect();
+                        let side = sides[(block_random(world, 1) * sides.len() as f32) as usize % sides.len()];
+                        let extra = [step(step(local, up), up), step(step(local, up), side)];
+                        for (k, coords) in extra.into_iter().enumerate() {
+                            if block_random(world, 2 + k as u64) < 0.5
+                                && let Some(coords) = in_chunk(coords)
+                                && !chunk.has_block_at(coords)
+                            {
+                                chunk.set_block_at(coords, block, face.into());
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

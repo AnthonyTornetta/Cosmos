@@ -1,0 +1,27 @@
+{
+    "lod_texture": {
+        "Single": "cosmos:dry_grass_top"
+    },
+    "texture": {
+        "Sides": {
+            "left": {
+                "Single": "cosmos:dry_grass_side"
+            },
+            "right": {
+                "Single": "cosmos:dry_grass_side"
+            },
+            "front": {
+                "Single": "cosmos:dry_grass_side"
+            },
+            "back": {
+                "Single": "cosmos:dry_grass_side"
+            },
+            "top": {
+                "Single": "cosmos:dry_grass_top"
+            },
+            "bottom": {
+                "Single": "cosmos:dirt"
+            }
+        }
+    }
+}

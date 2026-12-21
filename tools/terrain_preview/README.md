@@ -31,6 +31,10 @@ game's workers do.
   - `--span=2048`: width in blocks
   - `--res=1024`: pixels per side
   - `--contour=16`: blocks between contour lines (0 turns them off)
+  - `--biomes=1`: colors land by the grass biosphere's biome instead of by height, and prints how
+    far biomes run along rows of land before changing, and which changes are most common
+  - `--patches=1`: like `--biomes=1`, but colors rare biome patches by kind, and prints how much
+    of the land each kind covers
   - `--up=surface`: what counts as flat when shading. `surface` shades against the smooth
     rounded cube, so only terrain relief shows. `face` uses the planet face axis, which is "up"
     for gravity and players in-game. Near cube edges, the planet's curvature then shows as real
@@ -73,6 +77,8 @@ near cube edges and corners.
 - `--seed=1`: seed for both the planet terrain and the noise permutation table
 - `--sea-level-percent=0.75`
 - `--out=<dir>`
+- `--species=N`: every grass biome with trees grows only species N (numbered as in `trees.wesl`),
+  densely, to look at its shape with `slice` or `top`
 
 ## Keep in sync with the game
 
@@ -82,7 +88,7 @@ These values are copied from the game:
 - `GenerationParams`, from `terrain_generation.rs`
 - how planet maps are packed for the GPU, from `cosmos_core/.../planet_map/gpu.rs` (`pack_map` in
   `gpu.rs` here; the tool always uses slot 0)
-- the grass biosphere's biome parameters (for `map`), from `grass_biosphere.rs`
+- the grass biosphere's biomes and their trees (`src/biomes.rs`), from `grass_biosphere.rs` and the biome files. How biomes are picked, and the elevation parameter, are shared with the game (`biome_rules.rs`)
 - `TREE_ANCHOR_DIMS` (tree anchors stored after the surface lattices), from `terrain_generation.rs`
 - the permutation table and gradient table, from `biosphere_generation.rs` and `terrain_generation.rs`
 - the biosphere switch, from `shader_assembler.rs`

@@ -17,6 +17,56 @@ pub mod fluid;
 /// Air's ID - this block will always exist
 pub const AIR_BLOCK_ID: u16 = 0;
 
+/// Small plants drawn as two crossed planes (the `short_grass` model). Things pass through them,
+/// and they break when the block under them goes.
+pub const PLANTS: [&str; 8] = [
+    "cosmos:short_grass",
+    "cosmos:flower_red",
+    "cosmos:flower_yellow",
+    "cosmos:flower_pink",
+    "cosmos:fern",
+    "cosmos:dead_bush",
+    "cosmos:small_mushroom",
+    "cosmos:crystal_shard",
+];
+
+/// Natural blocks for planet biomes that are simple: full and not see-through. (id, density,
+/// hardness, mining resistance)
+const NATURAL_FULL_BLOCKS: [(&str, f32, f32, f32); 22] = [
+    ("cosmos:mud", 3.0, 8.0, 4.0),
+    ("cosmos:podzol", 3.0, 20.0, 5.0),
+    ("cosmos:dry_grass", 3.0, 20.0, 5.0),
+    ("cosmos:red_sand", 4.0, 10.0, 5.0),
+    ("cosmos:terracotta_red", 8.0, 40.0, 15.0),
+    ("cosmos:terracotta_orange", 8.0, 40.0, 15.0),
+    ("cosmos:terracotta_tan", 8.0, 40.0, 15.0),
+    ("cosmos:mycelium", 3.0, 20.0, 5.0),
+    ("cosmos:ash", 2.0, 8.0, 3.0),
+    ("cosmos:basalt", 11.0, 60.0, 25.0),
+    ("cosmos:gravel", 5.0, 15.0, 6.0),
+    ("cosmos:packed_ice", 2.5, 50.0, 12.0),
+    ("cosmos:oak_log", 3.0, 30.0, 7.0),
+    ("cosmos:spruce_log", 3.0, 30.0, 7.0),
+    ("cosmos:acacia_log", 3.0, 30.0, 7.0),
+    ("cosmos:jungle_log", 3.0, 30.0, 7.0),
+    ("cosmos:mangrove_log", 3.0, 30.0, 7.0),
+    ("cosmos:palm_log", 3.0, 30.0, 7.0),
+    ("cosmos:cherry_log", 3.0, 30.0, 7.0),
+    ("cosmos:dead_log", 2.5, 25.0, 6.0),
+    ("cosmos:mushroom_stem", 1.5, 10.0, 3.0),
+    ("cosmos:mushroom_cap", 1.0, 8.0, 2.0),
+];
+
+/// Leaves for the trees of planet biomes.
+const LEAVES: [&str; 6] = [
+    "cosmos:oak_leaf",
+    "cosmos:spruce_leaf",
+    "cosmos:acacia_leaf",
+    "cosmos:jungle_leaf",
+    "cosmos:mangrove_leaf",
+    "cosmos:palm_leaf",
+];
+
 /// When creating a block with color variations, it should be these specific colors. The id should
 /// be `block_name_{color}`.
 pub const COLORS: [&str; 17] = [
@@ -200,10 +250,47 @@ fn add_cosmos_blocks(
             .create(),
     );
 
+    for (id, density, hardness, mining_resistance) in NATURAL_FULL_BLOCKS {
+        blocks.register(
+            BlockBuilder::new(id, density, hardness, mining_resistance)
+                .add_property(BlockProperty::Full)
+                .with_category("cosmos:natural")
+                .create(),
+        );
+    }
+
+    for id in LEAVES {
+        blocks.register(
+            BlockBuilder::new(id, 0.1, 1.0, 1.0)
+                .with_category("cosmos:natural")
+                .add_property(BlockProperty::Transparent)
+                .create(),
+        );
+    }
+
+    for id in ["cosmos:crystal", "cosmos:glowing_crystal"] {
+        blocks.register(
+            BlockBuilder::new(id, 6.0, 80.0, 30.0)
+                .add_property(BlockProperty::Full)
+                .with_category("cosmos:natural")
+                .create(),
+        );
+    }
+
     blocks.register(BlockBuilder::new("cosmos:short_grass", 0.1, 1.0, 0.0).create());
+    for id in PLANTS.iter().skip(1) {
+        blocks.register(BlockBuilder::new(*id, 0.1, 1.0, 0.0).with_category("cosmos:natural").create());
+    }
 
     blocks.register(
         BlockBuilder::new("cosmos:sand", 4.0, 10.0, 5.0)
+            .add_property(BlockProperty::Full)
+            .with_category("cosmos:natural")
+            .create(),
+    );
+
+    blocks.register(
+        BlockBuilder::new("cosmos:snow", 2.0, 10.0, 5.0)
             .add_property(BlockProperty::Full)
             .with_category("cosmos:natural")
             .create(),
