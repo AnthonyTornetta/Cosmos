@@ -3,7 +3,7 @@
 use bevy::prelude::App;
 
 mod health;
-mod npc;
+pub mod npc;
 pub mod player;
 
 pub(super) fn register(app: &mut App) {

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::netty::sync::{IdentifiableComponent, SyncableComponent, sync_component};
 
 pub mod person;
+pub mod shop;
 
 #[derive(Component, Debug, Reflect, Default, Serialize, Deserialize, PartialEq, Eq, Clone, Copy)]
 /// Marks this entity as a non-player character
@@ -28,4 +29,5 @@ pub(super) fn register(app: &mut App) {
 
     sync_component::<NPC>(app);
     person::register(app);
+    shop::register(app);
 }

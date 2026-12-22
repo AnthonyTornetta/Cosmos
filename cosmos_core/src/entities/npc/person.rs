@@ -63,6 +63,5 @@ fn on_add_person(mut commands: Commands, q_person: Query<(Entity, &PersonNPC), A
 pub(super) fn register(app: &mut App) {
     sync_component::<PersonNPC>(app);
 
-    app.add_systems(FixedUpdate, on_add_person.in_set(FixedUpdateSet::Main))
-        .register_type::<PersonNPC>();
+    app.add_systems(FixedUpdate, on_add_person.in_set(FixedUpdateSet::Main));
 }
