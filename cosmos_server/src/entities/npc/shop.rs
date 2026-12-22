@@ -29,7 +29,7 @@ fn spawn_needed_shop_npcs(
             error!("Missing shop block!!");
             return;
         };
-        let Some(c) = s.all_blocks_iter(false).filter(|x| s.block_id_at(*x) == b.id()).next() else {
+        let Some(c) = s.all_blocks_iter(false).find(|x| s.block_id_at(*x) == b.id()) else {
             continue;
         };
 
