@@ -8,7 +8,7 @@ use cosmos_core::{
 use crate::{
     commands::{
         CosmosCommandSent, SendCommandMessageMessage, ServerCommand,
-        parser::location_parser::{CommandLocation, parse_location},
+        parser::location_parser::{CommandLocation, LOCATION_COMMAND_HELP, RELATIVE_LOCATION_ERROR, parse_trailing_location},
         prelude::{ArgumentError, CommandMessage, CosmosCommandType, create_cosmos_command},
     },
     persistence::saving::NeverSave,
@@ -29,21 +29,7 @@ impl CosmosCommandType for SpawnCommand {
 
         let spawn_type = args[0].clone();
 
-        let loc = if args.is_empty() {
-            Ok((CommandLocation::default(), Default::default()))
-        } else {
-            parse_location(&ev.args[1..])
-        };
-
-        let loc = match loc {
-            Ok((loc, n)) => {
-                if n != args.len() - 1 {
-                    return Err(ArgumentError::TooManyArguments);
-                }
-                loc
-            }
-            Err(e) => return Err(e),
-        };
+        let loc = parse_trailing_location(args, 1)?;
 
         Ok(Self { spawn_type, location: loc })
     }
@@ -53,7 +39,7 @@ pub(super) fn register(app: &mut App) {
     create_cosmos_command::<SpawnCommand, _>(
         ServerCommand::new(
             "cosmos:spawn",
-            "[entity_type] (entity_location)",
+            format!("[entity_type] {LOCATION_COMMAND_HELP}"),
             "Spawns the given entity type at this location.",
         ),
         app,
@@ -63,8 +49,7 @@ pub(super) fn register(app: &mut App) {
          mut evr_command: MessageReader<CommandMessage<SpawnCommand>>| {
             for ev in evr_command.read() {
                 let Some(loc) = ev.command.location.to_location(ev.sender.entity().and_then(|e| q_loc.get(e).ok())) else {
-                    ev.sender
-                        .write("Cannot use relative location on non-player!", &mut evw_send_message);
+                    ev.sender.write(RELATIVE_LOCATION_ERROR, &mut evw_send_message);
                     continue;
                 };
 
