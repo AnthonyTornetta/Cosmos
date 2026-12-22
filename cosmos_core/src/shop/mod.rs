@@ -1,8 +1,9 @@
 //! Facilitate the trading of goods
 //!
-//! A shop is any entity with a [`Shop`] component. This is commonly a [`crate::entities::npc::shop::ShopNPC`]
-//! or the block data of a shop block. The [`Shop`] component is synced from the server to the
-//! clients, so clients always see the shop's current stock.
+//! A shop is any entity with a [`Shop`] component - currently the block data of shop blocks.
+//! [`crate::entities::npc::shop::ShopNPC`]s sell from the shop block on their station. The
+//! [`Shop`] component is synced from the server to the clients, so clients always see the shop's
+//! current stock.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};

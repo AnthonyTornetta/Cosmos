@@ -68,19 +68,24 @@ fn on_interact_with_shop_block(
 fn on_talk_to_shop_npc(
     mut evr_interact: MessageReader<NpcInteractMessage>,
     mut nevw_open_menu: NettyMessageWriter<OpenShopNpcMenuMessage>,
-    q_shop_npc: Query<(), (With<ShopNPC>, With<Shop>)>,
+    q_shop_npc: Query<(&ShopNPC, &ChildOf)>,
+    q_structure: Query<&Structure>,
+    q_shop: Query<(), With<Shop>>,
     q_player: Query<&Player>,
 ) {
     for ev in evr_interact.read() {
-        if !q_shop_npc.contains(ev.npc) {
+        let Ok((shop_npc, parent)) = q_shop_npc.get(ev.npc) else {
             continue;
-        }
+        };
 
         let Ok(player) = q_player.get(ev.player) else {
             continue;
         };
 
-        nevw_open_menu.write(OpenShopNpcMenuMessage { npc: ev.npc }, player.client_id());
+        // The station's shop block may have been destroyed, in which case they have nothing to sell.
+        let shop = shop_npc.shop_block_data(parent, &q_structure).filter(|e| q_shop.contains(*e));
+
+        nevw_open_menu.write(OpenShopNpcMenuMessage { npc: ev.npc, shop }, player.client_id());
     }
 }
 

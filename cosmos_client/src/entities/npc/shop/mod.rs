@@ -29,12 +29,16 @@ use crate::{
 mod bounties;
 
 const GREETING_LINE: &str = "Welcome, traveler. Looking to trade, or after some work?";
+const NO_SHOP_GREETING_LINE: &str = "Welcome, traveler. I've got nothing to sell right now, but I might have some work for you.";
 
 #[derive(Component, Debug)]
 /// The root of the dialogue menu for a shop NPC
 struct ShopNpcMenu {
-    /// The NPC being talked to. Its shop is its [`cosmos_core::shop::Shop`] component.
+    /// The NPC being talked to
     npc: Entity,
+    /// The entity with the [`cosmos_core::shop::Shop`] this NPC sells from (the station's shop
+    /// block data), if it has one.
+    shop: Option<Entity>,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -76,7 +80,14 @@ fn open_shop_npc_menu(
         commands.entity(ent).insert(NeedsDespawned);
     }
 
-    commands.spawn((Name::new("Shop NPC Menu"), ShopNpcMenu { npc: ev.npc }, DialoguePage::default()));
+    commands.spawn((
+        Name::new("Shop NPC Menu"),
+        ShopNpcMenu {
+            npc: ev.npc,
+            shop: ev.shop,
+        },
+        DialoguePage::default(),
+    ));
 }
 
 fn build_shop_npc_menu(
@@ -171,20 +182,22 @@ fn build_shop_npc_menu(
 
 fn populate_dialogue_body(
     mut commands: Commands,
-    q_menu: Query<&DialoguePage, Changed<DialoguePage>>,
+    q_menu: Query<(&ShopNpcMenu, &DialoguePage), Changed<DialoguePage>>,
     q_body: Query<(Entity, &DialogueBody)>,
     font: Res<DefaultFont>,
 ) {
     for (body_ent, body) in q_body.iter() {
-        let Ok(&page) = q_menu.get(body.0) else {
+        let Ok((menu_data, &page)) = q_menu.get(body.0) else {
             continue;
         };
 
         let menu = body.0;
+        let has_shop = menu_data.shop.is_some();
 
         commands.entity(body_ent).despawn_related::<Children>().with_children(|p| {
             let line = match page {
-                DialoguePage::Greeting => GREETING_LINE,
+                DialoguePage::Greeting if has_shop => GREETING_LINE,
+                DialoguePage::Greeting => NO_SHOP_GREETING_LINE,
                 DialoguePage::Bounties => bounties::BOUNTY_BOARD_LINE,
             };
 
@@ -213,8 +226,12 @@ fn populate_dialogue_body(
             ))
             .with_children(|p| {
                 let options: &[(&str, DialogueAction)] = match page {
-                    DialoguePage::Greeting => &[
+                    DialoguePage::Greeting if has_shop => &[
                         ("Let's trade.", DialogueAction::Trade),
+                        ("Any bounties posted?", DialogueAction::ViewBounties),
+                        ("Goodbye.", DialogueAction::Leave),
+                    ],
+                    DialoguePage::Greeting => &[
                         ("Any bounties posted?", DialogueAction::ViewBounties),
                         ("Goodbye.", DialogueAction::Leave),
                     ],
@@ -291,7 +308,11 @@ fn on_choose_option(
 
     match option.action {
         DialogueAction::Trade => {
-            evw_open_shop.write(OpenShopUiMessage { shop: menu.npc });
+            let Some(shop) = menu.shop else {
+                return;
+            };
+
+            evw_open_shop.write(OpenShopUiMessage { shop });
             commands.entity(option.menu).insert(NeedsDespawned);
         }
         DialogueAction::ViewBounties => {

@@ -1,8 +1,8 @@
 //! The bounty board a shop NPC shows.
 //!
 //! Bounties don't exist in the game yet, so this is currently just a placeholder that always
-//! shows an empty board. Once bounties are added, they could be a synced component on the NPC
-//! (like its [`cosmos_core::shop::Shop`]) and listed in [`spawn_bounty_board`].
+//! shows an empty board. Once bounties are added, they could be a synced component on the
+//! station (like its [`cosmos_core::shop::Shop`]) and listed in [`spawn_bounty_board`].
 
 use bevy::prelude::*;
 

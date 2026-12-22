@@ -37,7 +37,7 @@ fn spawn_needed_shop_npcs(
 
         commands.entity(e).remove::<NeedsShopNPCSpawned>().with_children(|p| {
             p.spawn((
-                ShopNPC::default(),
+                ShopNPC::new(c),
                 PersonNPC {
                     name: "Evil Wizard Zargothrax".into(),
                 },
