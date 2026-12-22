@@ -583,15 +583,8 @@ fn listen_for_new_physics_event(
             let chunk_entity = structure.chunk_entity(chunk_coord)?;
             let u = UnboundChunkCoordinate::from(chunk_coord);
             let chunk = copy(structure, structure_entity, u)?;
-            let neighbors = [
-                u.neg_x(),
-                u.pos_x(),
-                u.neg_y(),
-                u.pos_y(),
-                u.neg_z(),
-                u.pos_z(),
-            ]
-            .map(|n| copy(structure, structure_entity, n));
+            let neighbors =
+                [u.neg_x(), u.pos_x(), u.neg_y(), u.pos_y(), u.neg_z(), u.pos_z()].map(|n| copy(structure, structure_entity, n));
             Some((chunk_entity, structure_entity, chunk, neighbors))
         })
         .collect::<Vec<_>>();
@@ -609,22 +602,24 @@ fn listen_for_new_physics_event(
 
         moved_todo
             .into_par_iter()
-            .map(|(chunk_entity, structure_entity, chunk, [neg_x, pos_x, neg_y, pos_y, neg_z, pos_z])| {
-                let neighbors = ChunkNeighbors {
-                    neg_x: neg_x.as_deref(),
-                    pos_x: pos_x.as_deref(),
-                    neg_y: neg_y.as_deref(),
-                    pos_y: pos_y.as_deref(),
-                    neg_z: neg_z.as_deref(),
-                    pos_z: pos_z.as_deref(),
-                };
+            .map(
+                |(chunk_entity, structure_entity, chunk, [neg_x, pos_x, neg_y, pos_y, neg_z, pos_z])| {
+                    let neighbors = ChunkNeighbors {
+                        neg_x: neg_x.as_deref(),
+                        pos_x: pos_x.as_deref(),
+                        neg_y: neg_y.as_deref(),
+                        pos_y: pos_y.as_deref(),
+                        neg_z: neg_z.as_deref(),
+                        pos_z: pos_z.as_deref(),
+                    };
 
-                GeneratingChunkCollidersResult {
-                    structure_entity,
-                    chunk_entity,
-                    colliders: generate_chunk_collider(neighbors, &chunk, &blocks, &colliders),
-                }
-            })
+                    GeneratingChunkCollidersResult {
+                        structure_entity,
+                        chunk_entity,
+                        colliders: generate_chunk_collider(neighbors, &chunk, &blocks, &colliders),
+                    }
+                },
+            )
             .collect::<Vec<_>>()
     });
 

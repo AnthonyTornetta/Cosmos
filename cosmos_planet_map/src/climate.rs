@@ -124,7 +124,8 @@ pub fn simulate(graph: &Graph, height: &[f32], ocean: &[bool], lake: &[bool], se
         let latitude = d[1].abs();
         let altitude = height[i].max(0.0);
 
-        let t = 95.0 - 85.0 * latitude * latitude.sqrt() - LAPSE_RATE * regional_altitude[i] + 6.0 * temperature_noise.fbm([d[0] * 4.0, d[1] * 4.0, d[2] * 4.0], 3);
+        let t = 95.0 - 85.0 * latitude * latitude.sqrt() - LAPSE_RATE * regional_altitude[i]
+            + 6.0 * temperature_noise.fbm([d[0] * 4.0, d[1] * 4.0, d[2] * 4.0], 3);
         temperature.push(t.clamp(0.0, 100.0));
 
         let moisture = if water[i] {
@@ -132,7 +133,11 @@ pub fn simulate(graph: &Graph, height: &[f32], ocean: &[bool], lake: &[bool], se
         } else {
             // East, along the surface.
             let east_len = (d[2] * d[2] + d[0] * d[0]).sqrt();
-            let east = if east_len > 1e-4 { [d[2] / east_len, 0.0, -d[0] / east_len] } else { [1.0, 0.0, 0.0] };
+            let east = if east_len > 1e-4 {
+                [d[2] / east_len, 0.0, -d[0] / east_len]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
             // Which way the wind comes from: east in the tropics and polar regions, west in between.
             let from_west = latitude > 0.5 && latitude < 0.866;
             let upwind = if from_west { [-east[0], -east[1], -east[2]] } else { east };
@@ -167,7 +172,10 @@ pub fn simulate(graph: &Graph, height: &[f32], ocean: &[bool], lake: &[bool], se
         };
 
         // Rising air keeps the equator wet; sinking air dries the subtropics.
-        let band = piecewise(latitude, &[(0.0, 1.0), (0.2, 0.95), (0.45, 0.5), (0.6, 0.85), (0.8, 0.8), (1.0, 0.5)]);
+        let band = piecewise(
+            latitude,
+            &[(0.0, 1.0), (0.2, 0.95), (0.45, 0.5), (0.6, 0.85), (0.8, 0.8), (1.0, 0.5)],
+        );
         let h = 100.0 * moisture * band + 8.0 * humidity_noise.fbm([d[0] * 5.0, d[1] * 5.0, d[2] * 5.0], 3);
         humidity.push(h.clamp(0.0, 100.0));
     }

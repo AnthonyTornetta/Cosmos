@@ -143,14 +143,7 @@ impl PlanetMapSlots {
     /// needed, and returns the reference to put in `GenerationParams::map`.
     ///
     /// Returns `None` if every slot is already used by this batch (see [`Self::begin_batch`]).
-    pub fn reference(
-        &mut self,
-        planet: Entity,
-        map: &PlanetMap,
-        queue: &RenderQueue,
-        texels: &Buffer,
-        rivers: &Buffer,
-    ) -> Option<U32Vec4> {
+    pub fn reference(&mut self, planet: Entity, map: &PlanetMap, queue: &RenderQueue, texels: &Buffer, rivers: &Buffer) -> Option<U32Vec4> {
         let map_id = std::sync::Arc::as_ptr(&map.0) as usize;
         let clock = self.clock;
 
@@ -168,7 +161,11 @@ impl PlanetMapSlots {
             let river_offset = (index * SLOT_RIVERS) as u32;
             let packed_texels = pack_texels(&map.0, river_offset);
             let packed_rivers = pack_rivers(&map.0, river_offset);
-            queue.write_buffer(texels, (index * SLOT_TEXELS * size_of::<GpuMapTexel>()) as u64, cast_slice(&packed_texels));
+            queue.write_buffer(
+                texels,
+                (index * SLOT_TEXELS * size_of::<GpuMapTexel>()) as u64,
+                cast_slice(&packed_texels),
+            );
             if !packed_rivers.is_empty() {
                 queue.write_buffer(
                     rivers,

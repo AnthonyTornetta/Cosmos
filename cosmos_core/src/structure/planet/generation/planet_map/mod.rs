@@ -35,10 +35,7 @@ pub struct PlanetMap(pub Arc<PlanetMapData>);
 struct GeneratingPlanetMap(Task<PlanetMapData>);
 
 fn start_generating_maps(
-    q_planets: Query<
-        (Entity, &Structure, &PlanetTerrainSeed, &BiosphereMarker),
-        (Without<PlanetMap>, Without<GeneratingPlanetMap>),
-    >,
+    q_planets: Query<(Entity, &Structure, &PlanetTerrainSeed, &BiosphereMarker), (Without<PlanetMap>, Without<GeneratingPlanetMap>)>,
     biospheres: Res<Registry<Biosphere>>,
     mut commands: Commands,
 ) {

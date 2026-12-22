@@ -26,7 +26,7 @@ use cosmos_core::{
             Planet,
             biosphere::Biosphere,
             generation::{
-                biome::{Biome, unpack_biome, BiosphereBiomesRegistry},
+                biome::{Biome, BiosphereBiomesRegistry, unpack_biome},
                 planet_map::{self, PlanetMap, gpu::PlanetMapSlots},
                 terrain_generation::{BiosphereShaderWorker, GenerationParams, N_CHUNKS, PlanetTerrainSeed, TerrainData, U32Vec4},
             },
@@ -768,7 +768,6 @@ fn generate_player_lods(
     }
 }
 
-
 fn generate_chunk_from_gpu_data(
     needs_generated_chunk: NeedsGeneratedChunk,
     chunk_data: &[TerrainData],
@@ -1077,7 +1076,13 @@ pub(super) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cosmos_core::structure::{dynamic_structure::DynamicStructure, planet::generation::{biome::{BiomeParameters, BiomeRange}, block_layers::BlockLayers}};
+    use cosmos_core::structure::{
+        dynamic_structure::DynamicStructure,
+        planet::generation::{
+            biome::{BiomeParameters, BiomeRange},
+            block_layers::BlockLayers,
+        },
+    };
 
     fn test_key(n: u32) -> LodKey {
         LodKey {
@@ -1141,7 +1146,10 @@ mod tests {
         let lod = Arc::new(Mutex::new(Lod::None));
         let entity = app
             .world_mut()
-            .spawn((LodComponent(lod.clone()), LodBeingGenerated(LodRequest::Done(test_key(0), Box::default()))))
+            .spawn((
+                LodComponent(lod.clone()),
+                LodBeingGenerated(LodRequest::Done(test_key(0), Box::default())),
+            ))
             .id();
 
         let guard = lod.lock().unwrap();

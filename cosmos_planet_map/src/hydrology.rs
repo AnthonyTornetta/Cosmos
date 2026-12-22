@@ -264,7 +264,11 @@ pub fn rivers(graph: &Graph, flow: &Flow, is_water: &[bool], seed: u64) -> Vec<R
         let r = r as usize;
         let strength = (flow.drainage[i] / RIVER_DRAINAGE).sqrt();
         let width = (3.0 + 2.5 * strength).min(28.0);
-        let end_level = if is_water[r] { flow.filled[r] } else { flow.filled[r].min(flow.filled[i]) };
+        let end_level = if is_water[r] {
+            flow.filled[r]
+        } else {
+            flow.filled[r].min(flow.filled[i])
+        };
         starting_at[i] = segments.len() as u32;
         ends.push(r);
         segments.push(RiverSegment {

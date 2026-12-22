@@ -107,7 +107,11 @@ pub fn build_patch_faces(key: NodeKey, samples: &[SurfaceNode], context: &PatchC
             let edge = uv[0].abs().max(uv[1].abs());
             // The column is this face's if its top (water or land) is. Near cube edges the sea floor
             // can turn onto the next face before the sea's surface does.
-            let on_face = if wet { water_height >= edge } else { height > 0.0 && height >= edge };
+            let on_face = if wet {
+                water_height >= edge
+            } else {
+                height > 0.0 && height >= edge
+            };
             // Ground that never reaches this face is somewhere past the edge's diagonal.
             let mut land_top = if height > 0.0 {
                 quantize(height, cell, positive)
@@ -325,7 +329,13 @@ mod tests {
         let key = middle_patch(2);
         let result = build_patch_faces(key, &flat(key, SEA - 50.0), &context(&[]));
         let up = face_point(2, [0.0, 0.0], 1.0);
-        assert!(result.faces.iter().filter(|f| f.direction == up).all(|f| f.block == FaceBlock::Water));
+        assert!(
+            result
+                .faces
+                .iter()
+                .filter(|f| f.direction == up)
+                .all(|f| f.block == FaceBlock::Water)
+        );
     }
 
     #[test]

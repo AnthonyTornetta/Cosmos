@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod health;
+pub mod npc;
 pub mod player;
 
 #[derive(Component, Debug, Reflect, Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Hash)]
@@ -41,4 +42,5 @@ impl EntityId {
 pub(super) fn register(app: &mut App) {
     health::register(app);
     player::register(app);
+    npc::register(app);
 }

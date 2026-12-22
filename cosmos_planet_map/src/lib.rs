@@ -276,8 +276,16 @@ mod tests {
 
     #[test]
     fn resolution_scales_with_planet_size() {
-        let small = MapSettings { seed: 1, sea_level: 768.0, max_height: 256.0 };
-        let large = MapSettings { seed: 1, sea_level: 6144.0, max_height: 2048.0 };
+        let small = MapSettings {
+            seed: 1,
+            sea_level: 768.0,
+            max_height: 256.0,
+        };
+        let large = MapSettings {
+            seed: 1,
+            sea_level: 6144.0,
+            max_height: 2048.0,
+        };
         assert_eq!(small.resolution(), MIN_RESOLUTION);
         assert_eq!(large.resolution(), MAX_RESOLUTION);
     }
@@ -296,7 +304,11 @@ mod tests {
 
     #[test]
     fn map_heights_leave_room_for_detail_below_the_planet_edge() {
-        let settings = MapSettings { seed: 3, sea_level: 1536.0, max_height: 512.0 };
+        let settings = MapSettings {
+            seed: 3,
+            sea_level: 1536.0,
+            max_height: 512.0,
+        };
         let map = generate(&settings);
         let highest = map.texels.iter().map(|t| t.height).fold(f32::MIN, f32::max);
         assert!(highest <= settings.max_height - DETAIL_HEADROOM, "{highest}");
@@ -304,13 +316,21 @@ mod tests {
 
     #[test]
     fn generation_is_deterministic() {
-        let settings = MapSettings { seed: 12345, sea_level: 900.0, max_height: 300.0 };
+        let settings = MapSettings {
+            seed: 12345,
+            sea_level: 900.0,
+            max_height: 300.0,
+        };
         assert_eq!(generate(&settings), generate(&settings));
     }
 
     #[test]
     fn map_has_land_sea_and_rivers_reaching_water() {
-        let settings = MapSettings { seed: 99, sea_level: 1536.0, max_height: 512.0 };
+        let settings = MapSettings {
+            seed: 99,
+            sea_level: 1536.0,
+            max_height: 512.0,
+        };
         let map = generate(&settings);
         let n = map.grid.n as isize;
 
@@ -345,7 +365,11 @@ mod river_lookup_tests {
         let ab = [r.end[0] - r.start[0], r.end[1] - r.start[1], r.end[2] - r.start[2]];
         let ap = [p[0] - r.start[0], p[1] - r.start[1], p[2] - r.start[2]];
         let ab2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-        let t = if ab2 > 0.0 { ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / ab2).clamp(0.0, 1.0) } else { 0.0 };
+        let t = if ab2 > 0.0 {
+            ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / ab2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         graph::length([ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t])
     }
 
@@ -357,7 +381,11 @@ mod river_lookup_tests {
         let mut best = f32::MAX;
         for j in -1..=1 {
             for i in -1..=1 {
-                let t = map.texel(face, (ci + i).clamp(-2, map.grid.n as isize + 1), (cj + j).clamp(-2, map.grid.n as isize + 1));
+                let t = map.texel(
+                    face,
+                    (ci + i).clamp(-2, map.grid.n as isize + 1),
+                    (cj + j).clamp(-2, map.grid.n as isize + 1),
+                );
                 for r in t.river_segments() {
                     let segment = &map.rivers[r as usize];
                     best = best.min(distance(p, segment));
@@ -374,7 +402,11 @@ mod river_lookup_tests {
 
     #[test]
     fn shaders_find_the_nearest_river_near_rivers() {
-        let map = generate(&MapSettings { seed: 1, sea_level: 3072.0, max_height: 1024.0 });
+        let map = generate(&MapSettings {
+            seed: 1,
+            sea_level: 3072.0,
+            max_height: 1024.0,
+        });
         let mut rng = Rng::new(5, 5);
         let mut misses = 0;
         let samples = 20_000;
@@ -396,6 +428,9 @@ mod river_lookup_tests {
                 misses += 1;
             }
         }
-        assert!(misses * 5000 < samples, "{misses} of {samples} points near rivers miss their nearest river");
+        assert!(
+            misses * 5000 < samples,
+            "{misses} of {samples} points near rivers miss their nearest river"
+        );
     }
 }

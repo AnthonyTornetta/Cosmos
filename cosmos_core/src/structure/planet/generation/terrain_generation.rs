@@ -295,10 +295,7 @@ impl ComputeWorker for BiosphereShaderWorker {
             .add_empty_storage(planet_map::gpu::TEXELS_BUFFER, planet_map::gpu::texel_buffer_size())
             .add_empty_storage(planet_map::gpu::RIVERS_BUFFER, planet_map::gpu::river_buffer_size())
             // Binding numbers are the index into these lists, so both passes bind the same buffers in the same order.
-            .add_pass::<SurfaceLatticeShaderInstance>(
-                [(SURFACE_LATTICE_DIMS + TREE_ANCHOR_DIMS) as u32 / WORKGROUP_SIZE, 1, 1],
-                &BINDINGS,
-            )
+            .add_pass::<SurfaceLatticeShaderInstance>([(SURFACE_LATTICE_DIMS + TREE_ANCHOR_DIMS) as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
             .add_pass::<ComputeShaderInstance>([DIMS as u32 / WORKGROUP_SIZE, 1, 1], &BINDINGS)
             // Never wait on the GPU from the main thread: the batch is read once it's finished.
             .asynchronous(None)

@@ -521,8 +521,11 @@ impl MeshingRegistries {
             self.biomes.registry(),
             self.blocks.registry(),
         );
-        let (block_meshes, block_textures, materials) =
-            (self.block_meshes.registry(), self.block_textures.registry(), self.materials.registry());
+        let (block_meshes, block_textures, materials) = (
+            self.block_meshes.registry(),
+            self.block_textures.registry(),
+            self.materials.registry(),
+        );
         let Some(lod_material) = materials.from_id("cosmos:lod") else {
             return vec![];
         };
@@ -534,7 +537,8 @@ impl MeshingRegistries {
 
         let mut built = vec![];
         for job in jobs {
-            let (Some(biosphere), Some(this_biomes)) = (biospheres.from_id(&job.biosphere), biosphere_biomes.from_id(&job.biosphere)) else {
+            let (Some(biosphere), Some(this_biomes)) = (biospheres.from_id(&job.biosphere), biosphere_biomes.from_id(&job.biosphere))
+            else {
                 continue;
             };
             let sea_block = biosphere.sea_level_block().and_then(|b| blocks.from_id(b));
