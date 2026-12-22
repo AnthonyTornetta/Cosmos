@@ -37,7 +37,7 @@ use crate::{
         OpenMenu, UiSystemSet,
         components::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
-            scollable_container::ScrollBox,
+            scrollable_container::ScrollBox,
             window::GuiWindow,
         },
         font::DefaultFont,

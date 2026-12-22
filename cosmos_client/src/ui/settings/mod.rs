@@ -10,7 +10,7 @@ use crate::{
     ui::{
         components::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
-            scollable_container::ScrollbarStyle,
+            scrollable_container::ScrollBox,
             text_input::{InputType, InputValue, TextInput},
         },
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue},
@@ -101,13 +101,10 @@ fn create_settings_screen(
                     ..Default::default()
                 },
                 flex_grow: 1.0,
-                scrollbar_width: 10.0,
-                flex_direction: FlexDirection::Column,
-                overflow: Overflow::scroll_y(),
+                min_height: Val::Px(0.0),
                 ..Default::default()
             },
-            ScrollbarStyle { ..Default::default() },
-            ScrollPosition::default(),
+            ScrollBox::default(),
             Pickable::default(),
             // TabbedView {
             //     body_styles: Node {

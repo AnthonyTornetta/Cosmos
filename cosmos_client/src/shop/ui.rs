@@ -44,7 +44,7 @@ use crate::{
             Disabled,
             button::{ButtonEvent, ButtonStyles, CosmosButton},
             focus::OnSpawnFocus,
-            scollable_container::ScrollBox,
+            scrollable_container::ScrollBox,
             show_cursor::ShowCursor,
             text_input::{InputType, PlaceholderText, TextInput},
         },

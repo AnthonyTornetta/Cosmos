@@ -4,7 +4,7 @@ use crate::{
         CloseMenuMessage, CloseMethod, OpenMenu, UiSystemSet,
         components::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
-            scollable_container::{ScrollBox, ScrollerStyles},
+            scrollable_container::{ScrollBox, ScrollerStyles},
             show_cursor::ShowCursor,
             text_input::{InputType, InputValue, PlaceholderText, TextInput},
         },

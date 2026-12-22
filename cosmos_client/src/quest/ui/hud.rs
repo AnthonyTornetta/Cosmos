@@ -345,7 +345,7 @@ pub(super) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::inputs::CosmosInputHandler;
+    use crate::{input::inputs::CosmosInputHandler, ui::components::scrollable_container::ScrollBox};
     use cosmos_core::quest::QuestBuilder;
 
     fn setup() -> (App, Entity) {
@@ -412,11 +412,7 @@ mod tests {
         assert_eq!(root.max_height, Val::Auto);
         let (content, position, has_scrollbar) = app
             .world_mut()
-            .query_filtered::<(
-                &Node,
-                &ScrollPosition,
-                Has<crate::ui::components::scollable_container::ScrollbarStyle>,
-            ), With<MissionContent>>()
+            .query_filtered::<(&Node, &ScrollPosition, Has<ScrollBox>), With<MissionContent>>()
             .single(app.world())
             .unwrap();
         assert_eq!(content.overflow.x, OverflowAxis::Visible);

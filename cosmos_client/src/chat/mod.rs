@@ -19,7 +19,7 @@ use crate::{
         CloseMethod, OpenMenu,
         components::{
             focus::KeepFocused,
-            scollable_container::{ScrollBox, ScrollerStyles},
+            scrollable_container::{ScrollBox, ScrollerStyles},
             show_cursor::ShowCursor,
             text_input::{InputType, InputValue, TextInput},
         },

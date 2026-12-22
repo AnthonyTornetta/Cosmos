@@ -19,7 +19,7 @@ use crate::{
                 Modal,
                 text_modal::{TextModal, TextModalButtons, TextModalComplete},
             },
-            scollable_container::ScrollBox,
+            scrollable_container::ScrollBox,
         },
         font::DefaultFont,
         main_menu::{MainMenuRootUiNode, MainMenuSubState, MainMenuSystemSet, in_main_menu_state},

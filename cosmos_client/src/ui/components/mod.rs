@@ -9,7 +9,7 @@ pub mod button;
 pub mod checkbox;
 pub mod focus;
 pub mod modal;
-pub mod scollable_container;
+pub mod scrollable_container;
 pub mod show_cursor;
 pub mod slider;
 pub mod tabbed_view;
@@ -42,7 +42,7 @@ pub(super) fn register(app: &mut App) {
     text_input::register(app);
     button::register(app);
     slider::register(app);
-    scollable_container::register(app);
+    scrollable_container::register(app);
     window::register(app);
     show_cursor::register(app);
     tabbed_view::register(app);
