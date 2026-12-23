@@ -1,6 +1,6 @@
 //! Client-side laser cannon system logic
 
-use bevy::{asset::LoadState, color::palettes::css, prelude::*};
+use bevy::{asset::LoadState, prelude::*};
 use cosmos_core::{
     ecs::NeedsDespawned,
     netty::client::LocalPlayer,
@@ -323,7 +323,7 @@ fn listen_for_errors_firing(mut evr_missile_launcher_failer: MessageReader<Missi
     for ev in evr_missile_launcher_failer.read() {
         match ev {
             MissileSystemFailure::NoAmmo => {
-                hud_messages.display_message(HudMessage::with_colored_string("No missiles to fire!", css::RED.into()));
+                hud_messages.display_message(HudMessage::error("No missiles to fire!"));
             }
         }
     }

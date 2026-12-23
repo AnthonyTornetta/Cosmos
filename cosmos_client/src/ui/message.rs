@@ -5,7 +5,11 @@ use std::time::Duration;
 use bevy::prelude::*;
 use cosmos_core::state::GameState;
 
-use super::font::DefaultFont;
+use super::{
+    components::toast::{ToastColors, ToastKind, set_toast_alpha, spawn_toast},
+    constants::PANEL_TEXT,
+    font::DefaultFont,
+};
 
 const HUD_DISPLAY_DURATION: Duration = Duration::from_secs(7);
 const FADE_DURATION: Duration = Duration::from_secs(3);
@@ -29,7 +33,7 @@ impl RichText {
 impl Default for RichText {
     fn default() -> Self {
         Self {
-            color: Color::WHITE,
+            color: PANEL_TEXT,
             text: "".to_owned(),
         }
     }
@@ -48,6 +52,7 @@ impl From<String> for RichText {
 /// A message that can be displayed in the HUD
 pub struct HudMessage {
     text: Vec<RichText>,
+    kind: ToastKind,
 }
 
 impl From<String> for HudMessage {
@@ -61,20 +66,27 @@ impl HudMessage {
     ///
     /// Useful for creating multicolored strings
     pub fn new(text: Vec<RichText>) -> Self {
-        Self { text }
+        Self {
+            text,
+            kind: ToastKind::Info,
+        }
     }
 
     /// Creates this from a string - same as `HudMessage::from(String)`
     pub fn with_string(text: impl Into<String>) -> Self {
-        Self {
-            text: vec![text.into().into()],
-        }
+        Self::new(vec![text.into().into()])
     }
 
     /// Creates this from a colored string
     pub fn with_colored_string(text: impl Into<String>, color: Color) -> Self {
+        Self::new(vec![RichText { text: text.into(), color }])
+    }
+
+    /// A message telling the player something went wrong
+    pub fn error(text: impl Into<String>) -> Self {
         Self {
-            text: vec![RichText { text: text.into(), color }],
+            kind: ToastKind::Error,
+            ..Self::with_string(text)
         }
     }
 
@@ -100,78 +112,66 @@ impl HudMessages {
 #[derive(Component, Debug, Clone, Copy)]
 struct ShownHudMessage {
     time_created: f32,
+    toast: Entity,
 }
 
 fn display_hud_messages(
     default_font: Res<DefaultFont>,
     mut commands: Commands,
-    mut shown_hud_message: Query<(Entity, &ChildOf, &mut ShownHudMessage)>,
+    q_shown_hud_message: Query<(Entity, &ShownHudMessage)>,
     mut hud_messages: ResMut<HudMessages>,
+    mut q_toast_parts: Query<(&ToastColors, &mut BackgroundColor, Option<&mut BorderColor>)>,
+    q_children: Query<&Children>,
     mut writer: TextUiWriter,
     time: Res<Time>,
 ) {
-    if let Ok((entity, parent, shown_hud_message)) = shown_hud_message.single_mut() {
-        if hud_messages.0.is_some() {
-            commands.entity(parent.parent()).despawn();
+    if let Ok((entity, shown_hud_message)) = q_shown_hud_message.single() {
+        let time_remaining = HUD_DISPLAY_DURATION.as_secs_f32() - (time.elapsed_secs() - shown_hud_message.time_created);
+
+        if hud_messages.0.is_some() || time_remaining <= 0.0 {
+            commands.entity(entity).despawn();
         } else {
-            let time_now = time.elapsed_secs();
-
-            let time_remaining = HUD_DISPLAY_DURATION.as_secs_f32() - (time_now - shown_hud_message.time_created);
-
-            if time_remaining <= 0.0 {
-                commands.entity(parent.parent()).despawn();
-            } else {
-                writer.for_each_color(entity, |mut c| c.set_alpha((time_remaining / FADE_DURATION.as_secs_f32()).min(1.0)));
-            }
+            let alpha = (time_remaining / FADE_DURATION.as_secs_f32()).min(1.0);
+            set_toast_alpha(shown_hud_message.toast, alpha, &mut q_toast_parts, &q_children, &mut writer);
         }
     }
 
-    if let Some(hud_message) = std::mem::take(&mut hud_messages.0) {
-        let shown_hud_message = ShownHudMessage {
-            time_created: time.elapsed_secs(),
-        };
+    let Some(hud_message) = std::mem::take(&mut hud_messages.0) else {
+        return;
+    };
 
-        commands
-            .spawn((
-                Name::new("HUD Message"),
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    justify_content: JustifyContent::Center,
-                    ..Default::default()
-                },
-            ))
-            .with_children(|p| {
-                let mut messages = hud_message.text.into_iter();
-                if let Some(first) = messages.next() {
-                    let font = TextFont {
-                        font_size: FontSize::Px(24.0),
-                        font: default_font.0.clone().into(),
-                        ..Default::default()
-                    };
-                    p.spawn((
-                        shown_hud_message,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            bottom: Val::Px(125.0),
-                            ..Default::default()
-                        },
-                        font.clone(),
-                        Text::new(first.text),
-                        TextColor(first.color),
-                        TextLayout {
-                            justify: Justify::Center,
-                            ..Default::default()
-                        },
-                    ))
-                    .with_children(|p| {
-                        for next_message in messages {
-                            p.spawn((font.clone(), TextSpan::new(next_message.text), TextColor(next_message.color)));
-                        }
-                    });
-                }
-            });
-    }
+    let mut ecmds = commands.spawn((
+        Name::new("HUD Message"),
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Percent(100.0),
+            // Just above the hotbar
+            bottom: Val::Px(120.0),
+            justify_content: JustifyContent::Center,
+            ..Default::default()
+        },
+        Pickable::IGNORE,
+    ));
+
+    let mut toast = None;
+    ecmds.with_children(|p| {
+        toast = Some(spawn_toast(
+            p,
+            &default_font,
+            hud_message.kind,
+            hud_message.text.into_iter().map(|x| (x.text, x.color)),
+            Node {
+                max_width: Val::Percent(60.0),
+                ..Default::default()
+            },
+            (),
+        ));
+    });
+
+    ecmds.insert(ShownHudMessage {
+        time_created: time.elapsed_secs(),
+        toast: toast.expect("Set above"),
+    });
 }
 
 pub(super) fn register(app: &mut App) {

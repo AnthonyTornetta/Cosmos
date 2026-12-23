@@ -15,6 +15,7 @@ pub mod show_cursor;
 pub mod slider;
 pub mod tabbed_view;
 pub mod text_input;
+pub mod toast;
 pub mod window;
 
 #[derive(Component)]

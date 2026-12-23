@@ -5,8 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use bevy::{
-    camera::Hdr, color::palettes::css, core_pipeline::oit::OrderIndependentTransparencySettings, post_process::bloom::Bloom, prelude::*,
-    window::PrimaryWindow,
+    camera::Hdr, core_pipeline::oit::OrderIndependentTransparencySettings, post_process::bloom::Bloom, prelude::*, window::PrimaryWindow,
 };
 use bevy_inspector_egui::bevy_egui::PrimaryEguiContext;
 use bevy_kira_audio::SpatialAudioReceiver;
@@ -647,10 +646,7 @@ pub(crate) fn client_sync_players(
                 ecmds.set_parent_in_place(ship_entity);
             }
             ServerReliableMessages::InvalidReactor { reason } => {
-                hud_messages.display_message(HudMessage::with_colored_string(
-                    format!("Invalid reactor setup: {reason}"),
-                    css::ORANGE_RED.into(),
-                ));
+                hud_messages.display_message(HudMessage::error(format!("Invalid reactor setup: {reason}")));
             }
             ServerReliableMessages::BlockHealthChange { changes } => {
                 take_damage_event_writer.write_batch(changes.into_iter().filter_map(|ev| {
