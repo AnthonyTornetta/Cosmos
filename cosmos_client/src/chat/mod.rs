@@ -89,9 +89,9 @@ fn setup_chat_display(mut commands: Commands) {
             ChatDisplay,
             Name::new("Chat Display"),
             Node {
-                top: Val::Percent(20.0),
-                width: Val::Percent(45.0),
-                height: Val::Percent(60.0),
+                top: Val::Vh(20.0),
+                width: Val::Vw(45.0),
+                height: Val::Vh(60.0),
                 overflow: Overflow {
                     x: OverflowAxis::Hidden,
                     y: OverflowAxis::Hidden,
@@ -138,20 +138,27 @@ fn setup_chat_box(mut commands: Commands, default_font: Res<DefaultFont>) {
             DontHideOnToggleUi,
             Name::new("Chat Container"),
             Node {
-                top: Val::Percent(20.0),
-                width: Val::Percent(45.0),
-                height: Val::Percent(60.0),
+                top: Val::Vh(20.0),
+                width: Val::Vw(45.0),
+                height: Val::Vh(60.0),
                 flex_direction: FlexDirection::Column,
                 display: Display::None,
                 ..Default::default()
             },
+            // Full-screen HUD overlays would otherwise sit above the chat and catch the mouse
+            // wheel, so the messages could never be scrolled. Stays below the pause menu.
+            GlobalZIndex(20),
         ))
         .with_children(|p| {
             p.spawn((
                 Name::new("Received Messages"),
                 ChatScrollContainer,
                 Node {
+                    // Only take up the space the text input leaves, rather than starting from
+                    // the height of every message and shrinking the input to make room.
                     flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    min_height: Val::Px(0.0),
                     flex_direction: FlexDirection::Column,
                     ..Default::default()
                 },
@@ -207,6 +214,7 @@ fn setup_chat_box(mut commands: Commands, default_font: Res<DefaultFont>) {
                 ),
                 Node {
                     width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
                     ..Default::default()
                 },
                 TextInput {
