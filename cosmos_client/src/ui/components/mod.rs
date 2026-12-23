@@ -9,6 +9,7 @@ pub mod button;
 pub mod checkbox;
 pub mod focus;
 pub mod modal;
+pub mod panel;
 pub mod scrollable_container;
 pub mod show_cursor;
 pub mod slider;

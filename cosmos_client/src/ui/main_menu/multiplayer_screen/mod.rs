@@ -14,13 +14,15 @@ use crate::{
     netty::{connect::ConnectToConfig, steam::User},
     ui::{
         components::{
-            button::{ButtonEvent, ButtonStyles, CosmosButton},
+            button::{ButtonEvent, ButtonStyles},
             modal::{
                 Modal,
                 text_modal::{TextModal, TextModalButtons, TextModalComplete},
             },
+            panel::{menu_button, panel, panel_header_with_close, text_font},
             scrollable_container::ScrollBox,
         },
+        constants::{CONTROL_RADIUS, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_ROW, PANEL_TEXT, SECTION_RADIUS},
         font::DefaultFont,
         main_menu::{MainMenuRootUiNode, MainMenuSubState, MainMenuSystemSet, in_main_menu_state},
         reactivity::{ReactableValue, add_reactable_type},
@@ -109,8 +111,6 @@ impl MultiplayerMenuData {
 }
 
 fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFont, client: &User) {
-    let cool_blue = Srgba::hex("00FFFF").unwrap();
-
     let lan = Arc::new(Mutex::new(ServerList::Some(vec![])));
     let internet = Arc::new(Mutex::new(ServerList::Some(vec![])));
 
@@ -184,153 +184,129 @@ fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFo
         )
         .ok();
 
-    let bg = BackgroundColor(Srgba::hex("#111111").unwrap().into());
-
+    let (node, bg, border) = panel(1100.0);
     p.spawn((
-        Name::new("Header"),
+        Name::new("Multiplayer Menu"),
         Node {
-            height: Val::Px(100.0),
-            width: Val::Percent(100.0),
-            ..Default::default()
+            height: Val::Px(700.0),
+            ..node
         },
         bg,
+        border,
     ))
     .with_children(|p| {
-        p.spawn((
-            Text::new("Multiplayer"),
-            Node {
-                margin: UiRect::all(Val::Auto),
-                ..Default::default()
-            },
-            TextFont {
-                font: default_font.get().into(),
-                font_size: FontSize::Px(52.0),
-                ..Default::default()
-            },
-        ));
-    });
+        panel_header_with_close(
+            p,
+            default_font,
+            "Multiplayer",
+            |_: On<ButtonEvent>, mut mms: ResMut<MainMenuSubState>| *mms = MainMenuSubState::TitleScreen,
+        );
 
-    p.spawn((
-        ScrollBox { ..Default::default() },
-        Node {
+        p.spawn(Node {
             flex_grow: 1.0,
-            width: Val::Percent(80.0),
-            margin: UiRect::AUTO,
+            min_height: Val::Px(0.0),
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(16.0),
+            padding: UiRect::all(Val::Px(24.0)),
             ..Default::default()
-        },
-    ))
-    .with_children(|p| {
-        p.spawn((
-            Req(lan),
-            Node {
-                flex_direction: FlexDirection::Column,
-                width: Val::Percent(100.0),
-                ..Default::default()
-            },
-        ));
-
-        p.spawn((
-            Req(internet),
-            Node {
-                flex_direction: FlexDirection::Column,
-                width: Val::Percent(100.0),
-                ..Default::default()
-            },
-        ));
-    });
-
-    p.spawn((
-        bg,
-        Name::new("Bottom Bar"),
-        Node {
-            padding: UiRect::all(Val::Px(20.0)),
-            width: Val::Percent(100.0),
-            align_content: AlignContent::Center,
-            justify_content: JustifyContent::Center,
-            ..Default::default()
-        },
-    ))
-    .with_children(|p| {
-        p.spawn((
-            Name::new("Cancel"),
-            BorderColor::all(cool_blue),
-            Node {
-                margin: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
+        })
+        .with_children(|p| {
+            p.spawn((
+                Name::new("Server List"),
+                BackgroundColor(PANEL_INSET_BACKGROUND),
+                Node {
+                    flex_grow: 1.0,
+                    min_height: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(Val::Px(8.0)),
+                    border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                     ..Default::default()
-                }),
-                text: Some((
-                    "Cancel".into(),
-                    TextFont {
-                        font: default_font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                    Default::default(),
-                )),
-                ..Default::default()
-            },
-        ))
-        .observe(|_: On<ButtonEvent>, mut mms: ResMut<MainMenuSubState>| *mms = MainMenuSubState::TitleScreen);
-
-        p.spawn((
-            Name::new("Direct Connect"),
-            BorderColor::all(cool_blue),
-            Node {
-                margin: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
+                },
+            ))
+            .with_children(|p| {
+                p.spawn(Node {
+                    padding: UiRect::new(Val::Px(16.0), Val::Px(24.0 + SERVER_JOIN_WIDTH), Val::Px(6.0), Val::Px(8.0)),
+                    justify_content: JustifyContent::SpaceBetween,
                     ..Default::default()
-                }),
-                text: Some((
-                    "Direct Connect".into(),
-                    TextFont {
-                        font: default_font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                    Default::default(),
-                )),
-                ..Default::default()
-            },
-        ))
-        .observe(|_: On<ButtonEvent>, mut commands: Commands| {
-            let multiplayer_data = MultiplayerMenuData::load();
+                })
+                .with_children(|p| {
+                    p.spawn((Text::new("Server"), text_font(default_font, 16.0), TextColor(PANEL_MUTED_TEXT)));
+                    p.spawn((Text::new("Players"), text_font(default_font, 16.0), TextColor(PANEL_MUTED_TEXT)));
+                });
 
-            commands
-                .spawn((
-                    Modal {
-                        title: "Direct Connect".into(),
-                    },
-                    TextModal {
-                        prompt: "Server IP or Steam ID".into(),
-                        buttons: TextModalButtons::OkCancel,
-                        starting_value: multiplayer_data.last_connected_string,
+                p.spawn((
+                    ScrollBox::default(),
+                    Node {
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
                         ..Default::default()
                     },
-                    Name::new("Direct Connect Modal"),
                 ))
-                .observe(trigger_connection);
+                .with_children(|p| {
+                    p.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::right(Val::Px(8.0)),
+                        ..Default::default()
+                    })
+                    .with_children(|p| {
+                        // Only server rows can be children of these, since their children are
+                        // compared to the number of servers found.
+                        for list in [lan, internet] {
+                            p.spawn((
+                                Req(list),
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(4.0),
+                                    ..Default::default()
+                                },
+                            ));
+                        }
+                    });
+                });
+            });
+
+            p.spawn(Node {
+                justify_content: JustifyContent::FlexEnd,
+                flex_shrink: 0.0,
+                ..Default::default()
+            })
+            .with_children(|p| {
+                let (btn, node) = menu_button(default_font, "Direct Connect", ButtonStyles::subtle());
+                p.spawn((
+                    Name::new("Direct Connect"),
+                    btn,
+                    Node {
+                        width: Val::Px(240.0),
+                        height: Val::Px(52.0),
+                        ..node
+                    },
+                ))
+                .observe(|_: On<ButtonEvent>, mut commands: Commands| {
+                    let multiplayer_data = MultiplayerMenuData::load();
+
+                    commands
+                        .spawn((
+                            Modal {
+                                title: "Direct Connect".into(),
+                            },
+                            TextModal {
+                                prompt: "Server IP or Steam ID".into(),
+                                buttons: TextModalButtons::OkCancel,
+                                starting_value: multiplayer_data.last_connected_string,
+                                ..Default::default()
+                            },
+                            Name::new("Direct Connect Modal"),
+                        ))
+                        .observe(trigger_connection);
+                });
+            });
         });
     });
 }
+
+/// Width of the join button on each server row
+const SERVER_JOIN_WIDTH: f32 = 100.0;
 
 fn trigger_connection(on_complete: On<TextModalComplete>, mut state: ResMut<NextState<GameState>>, mut commands: Commands) {
     let mut data = MultiplayerMenuData::load();
@@ -390,9 +366,12 @@ fn update_list_requests(q_reqs: Query<(Entity, &Req, Option<&Children>)>, mut co
                 commands.entity(ent).with_children(|p| {
                     for entry in items.iter().skip(existing_len) {
                         p.spawn((
+                            BackgroundColor(PANEL_ROW),
                             Node {
-                                width: Val::Percent(100.0),
-                                height: Val::Px(100.0),
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(16.0),
+                                padding: UiRect::new(Val::Px(16.0), Val::Px(8.0), Val::Px(8.0), Val::Px(8.0)),
+                                border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                                 ..Default::default()
                             },
                             GameInfo {
@@ -404,28 +383,30 @@ fn update_list_requests(q_reqs: Query<(Entity, &Req, Option<&Children>)>, mut co
                             let address = entry.addr;
 
                             p.spawn((
-                                CosmosButton {
-                                    text: Some((
-                                        "PLAY".into(),
-                                        TextFont {
-                                            font: default_font.get().into(),
-                                            font_size: FontSize::Px(24.0),
-                                            ..Default::default()
-                                        },
-                                        Default::default(),
-                                    )),
+                                Text::new(&entry.server_name),
+                                text_font(&default_font, 21.0),
+                                TextColor(PANEL_TEXT),
+                                Node {
+                                    flex_grow: 1.0,
+                                    min_width: Val::Px(0.0),
                                     ..Default::default()
                                 },
+                            ));
+
+                            p.spawn((
+                                Text::new(format!("{} / {}", entry.players, entry.max_players)),
+                                text_font(&default_font, 19.0),
+                                TextColor(PANEL_MUTED_TEXT),
+                            ));
+
+                            let (btn, node) = menu_button(&default_font, "Join", ButtonStyles::subtle());
+                            p.spawn((
+                                btn,
                                 Node {
-                                    width: Val::Px(80.0),
-                                    height: Val::Px(80.0),
-                                    margin: UiRect {
-                                        left: Val::ZERO,
-                                        right: Val::Px(50.0),
-                                        top: Val::Auto,
-                                        bottom: Val::Auto,
-                                    },
-                                    ..Default::default()
+                                    width: Val::Px(SERVER_JOIN_WIDTH),
+                                    height: Val::Px(44.0),
+                                    border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+                                    ..node
                                 },
                             ))
                             .observe(
@@ -439,49 +420,7 @@ fn update_list_requests(q_reqs: Query<(Entity, &Req, Option<&Children>)>, mut co
                                     state.set(GameState::Connecting);
                                 },
                             );
-
-                            p.spawn((
-                                Node {
-                                    margin: UiRect::vertical(Val::Auto),
-                                    ..Default::default()
-                                },
-                                Text::new(&entry.server_name),
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(32.0),
-                                    ..Default::default()
-                                },
-                            ));
-
-                            p.spawn((
-                                Node {
-                                    margin: UiRect {
-                                        top: Val::Auto,
-                                        bottom: Val::Auto,
-                                        left: Val::Px(20.0),
-                                        right: Val::Px(0.0),
-                                    },
-                                    ..Default::default()
-                                },
-                                Text::new(format!("{}/{}", entry.players, entry.max_players)),
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                            ));
                         });
-
-                        // p.spawn((
-                        //     Node {
-                        //         width: Val::Percent(100.0),
-                        //         ..Default::default()
-                        //     }
-                        //     Text::new(&entry.server_name),
-                        //     GameInfo {
-                        //         players: entry.players.max(0) as u32,
-                        //     },
-                        // ));
                     }
                 });
             }

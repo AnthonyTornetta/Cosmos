@@ -1,6 +1,6 @@
 //! Handles the client-side logic of dying + respawning
 
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 use bevy_renet::RenetClient;
 use cosmos_core::{
     ecs::{NeedsDespawned, sets::FixedUpdateSet},
@@ -15,9 +15,11 @@ use cosmos_core::{
 use crate::ui::{
     CloseMenuMessage, CloseMethod, OpenMenu, UiSystemSet,
     components::{
-        button::{ButtonEvent, ButtonStyles, CosmosButton},
+        button::{ButtonEvent, ButtonStyles},
+        panel::{backdrop, menu_button, panel, text_font},
         show_cursor::ShowCursor,
     },
+    constants::{NEGATIVE_COLOR, PANEL_TEXT},
     font::DefaultFont,
 };
 
@@ -66,87 +68,54 @@ fn display_death_ui(
             ShowCursor,
             Name::new("Death Ui"),
             DeathUi,
-            BackgroundColor(
-                Srgba {
-                    red: 0.0,
-                    blue: 0.0,
-                    green: 0.0,
-                    alpha: 0.8,
-                }
-                .into(),
-            ),
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            },
+            // Tinted red so it's obvious something went wrong
+            backdrop(Color::srgba(0.157, 0.024, 0.031, 0.62)),
             GlobalZIndex(1),
         ))
         .with_children(|p| {
-            let btn_node = Node {
-                width: Val::Px(350.0),
-                padding: UiRect {
-                    left: Val::Px(20.0),
-                    right: Val::Px(20.0),
-                    top: Val::Px(16.0),
-                    bottom: Val::Px(16.0),
-                },
-                margin: UiRect::all(Val::Px(15.0)),
-                ..Default::default()
-            };
-
-            let btn_font = TextFont {
-                font_size: FontSize::Px(36.0),
-                font: font.0.clone().into(),
-                ..Default::default()
-            };
-
-            let color = TextColor(Color::WHITE);
-
-            let btn_styles = Some(ButtonStyles {
-                background_color: Srgba::hex("#555").unwrap().into(),
-                hover_background_color: Srgba::hex("#777").unwrap().into(),
-                press_background_color: css::AQUA.into(),
-                foreground_color: Color::WHITE,
-                press_foreground_color: Color::WHITE,
-                hover_foreground_color: Color::WHITE,
-            });
-
+            let (node, bg, _) = panel(460.0);
             p.spawn((
-                Text::new("You Died ;("),
                 Node {
-                    margin: UiRect::bottom(Val::Px(100.0)),
-                    ..Default::default()
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(28.0),
+                    padding: UiRect::new(Val::Px(32.0), Val::Px(32.0), Val::Px(36.0), Val::Px(32.0)),
+                    ..node
                 },
-                TextFont {
-                    font_size: FontSize::Px(48.0),
-                    font: font.0.clone().into(),
-                    ..Default::default()
-                },
-            ));
-
-            p.spawn((
-                btn_node.clone(),
-                CosmosButton {
-                    text: Some(("Respawn".into(), btn_font.clone(), color)),
-                    button_styles: btn_styles.clone(),
-                    ..Default::default()
-                },
+                bg,
+                BorderColor::all(NEGATIVE_COLOR),
             ))
-            .observe(respawn_clicked);
+            .with_children(|p| {
+                p.spawn((Text::new("You Died"), text_font(&font, 56.0), TextColor(PANEL_TEXT)));
 
-            p.spawn((
-                btn_node,
-                CosmosButton {
-                    text: Some(("Quit".into(), btn_font, color)),
-                    button_styles: btn_styles,
+                p.spawn(Node {
+                    width: Val::Percent(100.0),
+                    column_gap: Val::Px(10.0),
                     ..Default::default()
-                },
-            ))
-            .observe(title_screen_clicked);
+                })
+                .with_children(|p| {
+                    let (btn, node) = menu_button(&font, "Quit", ButtonStyles::muted());
+                    p.spawn((
+                        btn,
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            ..node
+                        },
+                    ))
+                    .observe(title_screen_clicked);
+
+                    let (btn, node) = menu_button(&font, "Respawn", ButtonStyles::primary());
+                    p.spawn((
+                        btn,
+                        Node {
+                            flex_grow: 2.0,
+                            flex_basis: Val::Px(0.0),
+                            ..node
+                        },
+                    ))
+                    .observe(respawn_clicked);
+                });
+            });
         });
 }
 

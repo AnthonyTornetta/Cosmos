@@ -60,8 +60,9 @@ fn open_config_menu(
             Node {
                 margin: UiRect::all(Val::Auto),
                 position_type: PositionType::Absolute,
-                width: Val::Px(600.0),
-                height: Val::Px(800.0),
+                width: Val::Px(900.0),
+                max_width: Val::Percent(92.0),
+                height: Val::Px(760.0),
                 max_height: Val::Percent(90.0),
                 ..Default::default()
             },
@@ -82,6 +83,7 @@ fn open_config_menu(
                     QuestDisplay,
                     Node {
                         flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
                         ..Default::default()
                     },
                     Tab::new("Quests"),

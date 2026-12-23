@@ -8,7 +8,10 @@ use cosmos_core::ecs::NeedsDespawned;
 use crate::input::inputs::{CosmosInputs, InputChecker, InputHandler};
 use crate::ui::{
     UiSystemSet,
-    constants::{DANGER_BUTTON_COLOR, DANGER_BUTTON_HOVER_COLOR, PANEL_TEXT, PRIMARY_BUTTON_COLOR, PRIMARY_BUTTON_HOVER_COLOR},
+    constants::{
+        DANGER_BUTTON_COLOR, DANGER_BUTTON_HOVER_COLOR, NEGATIVE_COLOR, PANEL_MUTED_TEXT, PANEL_TEXT, PRIMARY_BUTTON_COLOR,
+        PRIMARY_BUTTON_HOVER_COLOR,
+    },
 };
 
 use super::Disabled;
@@ -68,6 +71,29 @@ impl ButtonStyles {
             hover_foreground_color: PANEL_TEXT,
             press_background_color: Color::srgba(1.0, 1.0, 1.0, 0.03),
             press_foreground_color: PANEL_TEXT,
+        }
+    }
+
+    /// A [`Self::subtle`] button with dimmer text, for actions that should draw less attention
+    /// (such as quitting).
+    pub fn muted() -> Self {
+        Self {
+            foreground_color: PANEL_MUTED_TEXT,
+            press_foreground_color: PANEL_MUTED_TEXT,
+            ..Self::subtle()
+        }
+    }
+
+    /// A translucent red button, for actions that end something (such as disconnecting) without
+    /// being as loud as [`Self::danger`].
+    pub fn subtle_danger() -> Self {
+        Self {
+            background_color: NEGATIVE_COLOR.with_alpha(0.1),
+            foreground_color: NEGATIVE_COLOR,
+            hover_background_color: NEGATIVE_COLOR.with_alpha(0.2),
+            hover_foreground_color: NEGATIVE_COLOR,
+            press_background_color: NEGATIVE_COLOR.with_alpha(0.06),
+            press_foreground_color: NEGATIVE_COLOR,
         }
     }
 

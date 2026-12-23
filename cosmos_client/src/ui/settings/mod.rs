@@ -10,9 +10,11 @@ use crate::{
     ui::{
         components::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
+            panel::{panel, panel_header_with_close, text_font},
             scrollable_container::ScrollBox,
             text_input::{InputType, InputValue, TextInput},
         },
+        constants::{CONTROL_RADIUS, PANEL_ACCENT, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_TEXT, SECTION_RADIUS},
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue},
     },
 };
@@ -21,11 +23,16 @@ use super::{
     UiSystemSet,
     components::{
         slider::{Slider, SliderValue},
-        tabbed_view::Tab,
+        tabbed_view::{Tab, TabbedView},
     },
     font::DefaultFont,
     reactivity::add_reactable_type,
 };
+
+/// Width of the name column of a setting
+const LABEL_WIDTH: f32 = 220.0;
+/// Width of the box showing a slider's value
+const VALUE_WIDTH: f32 = 64.0;
 
 #[derive(Component)]
 /// Add this to a UI NodeBundle when you need a settings screen added to it
@@ -72,172 +79,195 @@ fn create_settings_screen(
         return;
     };
 
-    let cool_blue = Srgba::hex("00FFFF").unwrap();
-
-    let text_style = TextFont {
-        font_size: FontSize::Px(32.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
-    let text_style_small = TextFont {
-        font_size: FontSize::Px(24.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
-
     q_style
         .get_mut(main_menu_root)
         .expect("Attempted to insert settings menu into non-UI element")
         .flex_direction = FlexDirection::Column;
 
+    let font = default_font.as_ref();
+
     commands.entity(main_menu_root).insert(SettingsMenu).with_children(|p| {
+        let (node, bg, border) = panel(860.0);
         p.spawn((
+            Name::new("Settings Panel"),
             Node {
-                width: Val::Px(1000.0),
-                margin: UiRect {
-                    left: Val::Auto,
-                    right: Val::Auto,
-                    top: Val::Px(50.0),
-                    ..Default::default()
-                },
-                flex_grow: 1.0,
-                min_height: Val::Px(0.0),
-                ..Default::default()
+                height: Val::Px(700.0),
+                ..node
             },
-            ScrollBox::default(),
-            Pickable::default(),
-            // TabbedView {
-            //     body_styles: Node {
-            //         margin: UiRect::top(Val::Px(20.0)),
-            //         ..Default::default() },
-            //     view_background: Color::NONE.into(),
-            //     ..Default::default()
-            // },
+            bg,
+            border,
         ))
         .with_children(|p| {
-            create_general_tab(&settings, &lang, &text_style, &text_style_small, p);
-            create_controls_tab(&controls, &text_style, &text_style_small, p);
-        });
-
-        p.spawn(Node {
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::Center,
-            margin: UiRect::new(Val::Px(0.0), Val::Px(0.0), Val::Px(70.0), Val::Px(30.0)),
-            column_gap: Val::Px(50.0),
-            ..Default::default()
-        })
-        .with_children(|p| {
-            p.spawn((
-                BorderColor::all(cool_blue),
-                Node {
-                    border: UiRect::all(Val::Px(2.0)),
-                    width: Val::Px(500.0),
-                    height: Val::Px(70.0),
-                    align_self: AlignSelf::Center,
-                    margin: UiRect::top(Val::Px(20.0)),
-                    ..Default::default()
-                },
-                CosmosButton {
-                    button_styles: Some(ButtonStyles {
-                        background_color: Srgba::hex("333333").unwrap().into(),
-                        hover_background_color: Srgba::hex("232323").unwrap().into(),
-                        press_background_color: Srgba::hex("111111").unwrap().into(),
-                        ..Default::default()
-                    }),
-                    text: Some(("Cancel".into(), text_style.clone(), Default::default())),
-                    ..Default::default()
-                },
-            ))
-            .observe(
+            panel_header_with_close(
+                p,
+                font,
+                "Settings",
                 |ev: On<ButtonEvent>, mut evw_settings_cancel: MessageWriter<SettingsCancelButtonMessage>| {
                     evw_settings_cancel.write(SettingsCancelButtonMessage(ev.0));
                 },
             );
 
             p.spawn((
-                BorderColor::all(cool_blue),
-                Node {
-                    border: UiRect::all(Val::Px(2.0)),
-                    width: Val::Px(500.0),
-                    height: Val::Px(70.0),
-                    align_self: AlignSelf::Center,
-                    margin: UiRect::top(Val::Px(20.0)),
+                TabbedView {
+                    body_styles: Node {
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
-                CosmosButton {
-                    button_styles: Some(ButtonStyles {
-                        background_color: Srgba::hex("333333").unwrap().into(),
-                        hover_background_color: Srgba::hex("232323").unwrap().into(),
-                        press_background_color: Srgba::hex("111111").unwrap().into(),
-                        ..Default::default()
-                    }),
-                    text: Some(("Done".into(), text_style.clone(), Default::default())),
+                Node {
+                    flex_grow: 1.0,
+                    min_height: Val::Px(0.0),
                     ..Default::default()
                 },
             ))
-            .observe(done_clicked);
+            .with_children(|p| {
+                create_general_tab(&settings, &lang, font, p);
+                create_controls_tab(&controls, font, p);
+            });
+
+            p.spawn((
+                Name::new("Footer"),
+                Node {
+                    justify_content: JustifyContent::FlexEnd,
+                    column_gap: Val::Px(10.0),
+                    flex_shrink: 0.0,
+                    padding: UiRect::new(Val::Px(24.0), Val::Px(24.0), Val::Px(18.0), Val::Px(22.0)),
+                    ..Default::default()
+                },
+            ))
+            .with_children(|p| {
+                p.spawn(footer_button(font, "Cancel", ButtonStyles::subtle())).observe(
+                    |ev: On<ButtonEvent>, mut evw_settings_cancel: MessageWriter<SettingsCancelButtonMessage>| {
+                        evw_settings_cancel.write(SettingsCancelButtonMessage(ev.0));
+                    },
+                );
+
+                p.spawn(footer_button(font, "Done", ButtonStyles::primary())).observe(done_clicked);
+            });
         });
     });
 }
 
-fn create_general_tab(
-    settings: &Registry<Setting>,
-    lang: &Lang<Setting>,
-    text_style: &TextFont,
-    text_style_small: &TextFont,
-    p: &mut ChildSpawnerCommands,
-) {
-    p.spawn((
-        Tab::new("General"),
-        Node {
-            flex_direction: FlexDirection::Column,
-            margin: UiRect::new(Val::Percent(10.0), Val::Percent(10.0), Val::Px(0.0), Val::Px(0.0)),
+fn footer_button(font: &DefaultFont, text: &str, styles: ButtonStyles) -> (CosmosButton, Node) {
+    (
+        CosmosButton {
+            text: Some((text.into(), text_font(font, 20.0), TextColor(PANEL_TEXT))),
+            button_styles: Some(styles),
             ..Default::default()
         },
-        // ScrollBox::default(),
+        Node {
+            height: Val::Px(50.0),
+            min_width: Val::Px(130.0),
+            padding: UiRect::horizontal(Val::Px(28.0)),
+            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+            ..Default::default()
+        },
+    )
+}
+
+/// The inset, scrollable area a tab's contents go in. `contents` builds the contents.
+fn spawn_tab(p: &mut ChildSpawnerCommands, name: &str, contents: impl FnOnce(&mut ChildSpawnerCommands)) {
+    p.spawn((
+        Tab::new(name),
+        BackgroundColor(PANEL_INSET_BACKGROUND),
+        Node {
+            flex_grow: 1.0,
+            min_height: Val::Px(0.0),
+            flex_direction: FlexDirection::Column,
+            margin: UiRect::horizontal(Val::Px(24.0)),
+            padding: UiRect::all(Val::Px(8.0)),
+            border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
+            ..Default::default()
+        },
     ))
     .with_children(|p| {
-        let mut categorized_settings: HashMap<SettingCategory, Vec<(&Setting, &str)>> = HashMap::default();
-        for setting in settings.iter() {
-            let unlocalized_name = setting.unlocalized_name();
+        p.spawn((
+            ScrollBox::default(),
+            Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                ..Default::default()
+            },
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(14.0),
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                ..Default::default()
+            })
+            .with_children(contents);
+        });
+    });
+}
 
-            categorized_settings
-                .entry(setting.setting_category)
-                .or_default()
-                .push((setting, lang.get_name_from_id(unlocalized_name).unwrap_or(unlocalized_name)));
+/// The small label above a group of settings
+fn group_label(p: &mut ChildSpawnerCommands, font: &DefaultFont, text: &str, first: bool) {
+    p.spawn((
+        Text::new(text.to_uppercase()),
+        text_font(font, 14.0),
+        TextColor(PANEL_ACCENT),
+        Node {
+            margin: UiRect::top(Val::Px(if first { 0.0 } else { 10.0 })),
+            ..Default::default()
+        },
+    ));
+}
+
+/// "OpenShipConfiguration" -> "Open Ship Configuration"
+fn input_display_name(input: CosmosInputs) -> String {
+    let debug_name = format!("{input:?}");
+    let mut result = String::new();
+    let mut prev: Option<char> = None;
+
+    for c in debug_name.chars() {
+        let starts_word =
+            prev.is_some_and(|prev| (c.is_uppercase() && !prev.is_uppercase()) || (c.is_ascii_digit() && !prev.is_ascii_digit()));
+        if starts_word {
+            result.push(' ');
         }
+        result.push(c);
+        prev = Some(c);
+    }
 
-        let mut categorized_settings = categorized_settings
-            .into_iter()
-            .collect::<Vec<(SettingCategory, Vec<(&Setting, &str)>)>>();
+    result
+}
 
-        categorized_settings.sort_by_key(|a| a.0);
+fn create_general_tab(settings: &Registry<Setting>, lang: &Lang<Setting>, font: &DefaultFont, p: &mut ChildSpawnerCommands) {
+    let mut categorized_settings: HashMap<SettingCategory, Vec<(&Setting, &str)>> = HashMap::default();
+    for setting in settings.iter() {
+        let unlocalized_name = setting.unlocalized_name();
 
-        for (category, mut settings) in categorized_settings {
+        categorized_settings
+            .entry(setting.setting_category)
+            .or_default()
+            .push((setting, lang.get_name_from_id(unlocalized_name).unwrap_or(unlocalized_name)));
+    }
+
+    let mut categorized_settings = categorized_settings
+        .into_iter()
+        .collect::<Vec<(SettingCategory, Vec<(&Setting, &str)>)>>();
+
+    categorized_settings.sort_by_key(|a| a.0);
+
+    spawn_tab(p, "General", |p| {
+        for (i, (category, mut settings)) in categorized_settings.into_iter().enumerate() {
             let category_display_name = match category {
                 SettingCategory::Graphics => "Graphics",
                 SettingCategory::Mouse => "Mouse",
                 SettingCategory::Audio => "Audio",
             };
 
-            p.spawn((
-                Text::new(category_display_name),
-                text_style.clone(),
-                Node {
-                    margin: UiRect::bottom(Val::Px(20.0)),
-                    align_self: AlignSelf::Center,
-                    ..Default::default()
-                },
-            ));
+            group_label(p, font, category_display_name, i == 0);
 
             settings.sort_by_key(|(_, x)| x.to_lowercase());
 
             for (setting, display_name) in settings {
                 p.spawn(Node {
-                    width: Val::Percent(100.0),
-                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
                     column_gap: Val::Px(20.0),
-                    margin: UiRect::bottom(Val::Px(20.0)),
                     ..Default::default()
                 })
                 .with_children(|p| {
@@ -253,10 +283,11 @@ fn create_general_tab(
                                 value: input_value.clone(),
                             },
                             Text::new(display_name),
-                            text_style.clone(),
+                            text_font(font, 19.0),
+                            TextColor(PANEL_TEXT),
                             Node {
-                                width: Val::Px(500.0),
-                                align_self: AlignSelf::Center,
+                                width: Val::Px(LABEL_WIDTH),
+                                flex_shrink: 0.0,
                                 ..Default::default()
                             },
                         ))
@@ -266,7 +297,8 @@ fn create_general_tab(
                         None => {
                             p.spawn((
                                 BindValues::single(BindValue::<WrittenSetting>::new(data_ent, ReactableFields::Value)),
-                                text_style_small.clone(),
+                                text_font(font, 19.0),
+                                TextColor(PANEL_TEXT),
                                 TextInput {
                                     input_type: match &setting.data {
                                         SettingData::I32(_) => InputType::Integer {
@@ -278,18 +310,13 @@ fn create_general_tab(
                                     ..Default::default()
                                 },
                                 InputValue::new(input_value),
-                                BorderColor::all(Srgba::hex("555555").unwrap()),
-                                BackgroundColor(Srgba::hex("111111").unwrap().into()),
+                                BorderColor::all(PANEL_DIVIDER),
+                                BackgroundColor(PANEL_INSET_BACKGROUND),
                                 Node {
-                                    border: UiRect::all(Val::Px(2.0)),
-                                    width: Val::Px(150.0),
-                                    height: Val::Px(45.0),
-                                    align_self: AlignSelf::Center,
-                                    padding: UiRect {
-                                        top: Val::Px(4.0),
-                                        bottom: Val::Px(4.0),
-                                        ..Default::default()
-                                    },
+                                    flex_grow: 1.0,
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                                    border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                                     ..Default::default()
                                 },
                             ));
@@ -299,32 +326,37 @@ fn create_general_tab(
                                 panic!("Cannot have f32 constraint for non-f32 value!");
                             };
 
-                            p.spawn(Node {
-                                width: Val::Px(300.0),
-                                justify_content: JustifyContent::SpaceBetween,
-                                ..Default::default()
-                            })
-                            .with_children(|p| {
-                                p.spawn((
-                                    BindValues::single(BindValue::<WrittenSetting>::new(data_ent, ReactableFields::Value)),
-                                    SliderValue::new(value as i64),
-                                    Slider {
-                                        min: min as i64,
-                                        max: max as i64,
-                                        background_color: Srgba::hex("111111").unwrap().into(),
-                                        foreground_color: Srgba::hex("555555").unwrap().into(),
-                                        ..Default::default()
-                                    },
-                                    Node {
-                                        width: Val::Px(200.0),
-                                        ..Default::default()
-                                    },
-                                ));
+                            p.spawn((
+                                BindValues::single(BindValue::<WrittenSetting>::new(data_ent, ReactableFields::Value)),
+                                SliderValue::new(value as i64),
+                                Slider {
+                                    min: min as i64,
+                                    max: max as i64,
+                                    ..Default::default()
+                                },
+                                Node {
+                                    flex_grow: 1.0,
+                                    ..Default::default()
+                                },
+                            ));
 
+                            p.spawn((
+                                BackgroundColor(PANEL_INSET_BACKGROUND),
+                                Node {
+                                    width: Val::Px(VALUE_WIDTH),
+                                    flex_shrink: 0.0,
+                                    justify_content: JustifyContent::FlexEnd,
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    ..Default::default()
+                                },
+                            ))
+                            .with_children(|p| {
                                 p.spawn((
                                     BindValues::single(BindValue::<WrittenSetting>::new(data_ent, ReactableFields::Text { section: 0 })),
                                     Text::new(format!("{value}")),
-                                    text_style_small.clone(),
+                                    text_font(font, 19.0),
+                                    TextColor(PANEL_TEXT),
                                 ));
                             });
                         }
@@ -335,70 +367,43 @@ fn create_general_tab(
     });
 }
 
-fn create_controls_tab(controls: &CosmosInputHandler, text_style: &TextFont, text_style_small: &TextFont, p: &mut ChildSpawnerCommands) {
-    p.spawn((
-        Tab::new("Controls"),
-        Node {
-            margin: UiRect::new(Val::Percent(10.0), Val::Percent(10.0), Val::Px(0.0), Val::Px(0.0)),
-            flex_direction: FlexDirection::Column,
-            ..Default::default()
-        },
-        // ScrollBox::default(),
-    ))
-    .with_children(|p| {
-        p.spawn((
-            Text::new("Controls"),
-            text_style.clone(),
-            Node {
-                margin: UiRect::vertical(Val::Px(20.0)),
-                align_self: AlignSelf::Center,
-                ..Default::default()
-            },
-        ));
+fn create_controls_tab(controls: &CosmosInputHandler, font: &DefaultFont, p: &mut ChildSpawnerCommands) {
+    let mut inputs = controls.iter().filter(|(x, _)| **x != CosmosInputs::Pause).collect::<Vec<_>>();
+    inputs.sort_by_key(|x| *x.0);
 
-        let mut inputs = controls.iter().filter(|(x, _)| **x != CosmosInputs::Pause).collect::<Vec<_>>();
-        inputs.sort_by_key(|x| *x.0);
-
+    spawn_tab(p, "Controls", |p| {
         for (input, mapping) in inputs {
             p.spawn(Node {
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 column_gap: Val::Px(20.0),
-                margin: UiRect::bottom(Val::Px(20.0)),
                 ..Default::default()
             })
             .with_children(|p| {
                 p.spawn((
-                    Text::new(format!("{input:?}")),
-                    text_style.clone(),
+                    Text::new(input_display_name(*input)),
+                    text_font(font, 19.0),
+                    TextColor(PANEL_TEXT),
                     Node {
                         flex_grow: 1.0,
-                        align_self: AlignSelf::Center,
                         ..Default::default()
                     },
                 ));
 
                 p.spawn((
                     CosmosButton {
-                        text: Some(("".to_owned(), text_style_small.clone(), Default::default())),
+                        text: Some(("".to_owned(), text_font(font, 18.0), TextColor(PANEL_TEXT))),
+                        button_styles: Some(ButtonStyles::subtle()),
                         ..Default::default()
                     },
                     SettingControlValue {
                         input: *input,
                         value: *mapping,
                     },
-                    BorderColor::all(Srgba::hex("555555").unwrap()),
-                    BackgroundColor(Srgba::hex("111111").unwrap().into()),
                     Node {
-                        border: UiRect::all(Val::Px(2.0)),
-                        width: Val::Px(300.0),
-                        height: Val::Px(45.0),
-                        align_self: AlignSelf::Center,
-                        padding: UiRect {
-                            top: Val::Px(4.0),
-                            bottom: Val::Px(4.0),
-                            ..Default::default()
-                        },
+                        width: Val::Px(220.0),
+                        height: Val::Px(42.0),
+                        flex_shrink: 0.0,
+                        border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                         ..Default::default()
                     },
                 ))
@@ -539,4 +544,15 @@ pub(super) fn register(app: &mut App) {
     .register_type::<WrittenSetting>()
     .add_message::<SettingsDoneButtonMessage>()
     .add_message::<SettingsCancelButtonMessage>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_names_are_split_into_words() {
+        assert_eq!(input_display_name(CosmosInputs::OpenShipConfiguration), "Open Ship Configuration");
+        assert_eq!(input_display_name(CosmosInputs::HotbarSlot1), "Hotbar Slot 1");
+    }
 }

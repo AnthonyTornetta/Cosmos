@@ -3,138 +3,79 @@ use bevy::{
     prelude::*,
 };
 
+use crate::ui::components::button::CosmosButton;
+
 use crate::ui::{
-    components::button::{ButtonEvent, ButtonStyles, CosmosButton},
+    components::{
+        button::{ButtonEvent, ButtonStyles},
+        panel::{divider, menu_button, text_font},
+    },
+    constants::{PANEL_ACCENT, PANEL_RADIUS, PANEL_TEXT},
     font::DefaultFont,
     settings::SettingsMenuSet,
 };
 
 use super::{MainMenuRootUiNode, MainMenuSubState, MainMenuSystemSet, disconnect_screen::DisconnectMenuSet, in_main_menu_state};
 
-fn create_main_menu(mut commands: Commands, default_font: Res<DefaultFont>, q_ui_root: Query<Entity, With<MainMenuRootUiNode>>) {
-    let cool_blue = Srgba::hex("00FFFF").unwrap().into();
-
-    let text_style = TextFont {
-        font_size: FontSize::Px(32.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
-
-    let text_blue = TextColor(cool_blue);
-    let text_style_large = TextFont {
-        font_size: FontSize::Px(256.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
-
+fn create_main_menu(mut commands: Commands, font: Res<DefaultFont>, q_ui_root: Query<Entity, With<MainMenuRootUiNode>>) {
     let Ok(main_menu_root) = q_ui_root.single() else {
         warn!("No main menu UI root.");
         return;
     };
 
+    let title_button = |text: &str, styles: ButtonStyles| {
+        let (btn, mut node) = menu_button(&font, text, styles);
+        node.height = Val::Px(60.0);
+        let btn = CosmosButton {
+            text: btn.text.map(|(text, _, color)| (text, text_font(&font, 24.0), color)),
+            ..btn
+        };
+        (btn, node)
+    };
+
     commands.entity(main_menu_root).with_children(|p| {
         p.spawn((
-            Text::new("COSMOS"),
-            text_style_large,
-            text_blue,
+            Name::new("Title Screen"),
             Node {
-                margin: UiRect::bottom(Val::Px(50.0)),
-                align_self: AlignSelf::Center,
-                ..Default::default()
-            },
-        ));
-
-        p.spawn((
-            BorderColor::all(cool_blue),
-            Node {
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                margin: UiRect::all(Val::Px(10.0)),
-                align_self: AlignSelf::Center,
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
-                    ..Default::default()
-                }),
-                text: Some(("Singleplayer".into(), text_style.clone(), Default::default())),
+                position_type: PositionType::Absolute,
+                left: Val::Px(96.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                row_gap: Val::Px(40.0),
                 ..Default::default()
             },
         ))
-        .observe(goto_state(MainMenuSubState::Singleplayer));
+        .with_children(|p| {
+            p.spawn((Text::new("COSMOS"), text_font(&font, 96.0), TextColor(PANEL_TEXT)));
 
-        p.spawn((
-            BorderColor::all(cool_blue),
-            Node {
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                margin: UiRect::all(Val::Px(10.0)),
-                align_self: AlignSelf::Center,
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
+            p.spawn((
+                Name::new("Main Menu Buttons"),
+                Node {
+                    width: Val::Px(340.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0),
+                    padding: UiRect::all(Val::Px(14.0)),
+                    border: UiRect::all(Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Px(PANEL_RADIUS)),
                     ..Default::default()
-                }),
-                text: Some(("Multiplayer".into(), text_style.clone(), Default::default())),
-                ..Default::default()
-            },
-        ))
-        .observe(goto_state(MainMenuSubState::Multiplayer));
-
-        p.spawn((
-            BorderColor::all(cool_blue),
-            Node {
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                align_self: AlignSelf::Center,
-                margin: UiRect::all(Val::Px(10.0)),
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
-                    ..Default::default()
-                }),
-                text: Some(("Settings".into(), text_style.clone(), Default::default())),
-                ..Default::default()
-            },
-        ))
-        .observe(goto_state(MainMenuSubState::Settings));
-
-        p.spawn((
-            BorderColor::all(cool_blue),
-            Node {
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                align_self: AlignSelf::Center,
-                margin: UiRect::all(Val::Px(10.0)),
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
-                    ..Default::default()
-                }),
-                text: Some(("Quit".into(), text_style.clone(), Default::default())),
-                ..Default::default()
-            },
-        ))
-        .observe(quit_game);
+                },
+                // Lets the spinning background show through a bit
+                BackgroundColor(Color::srgba(0.067, 0.106, 0.145, 0.82)),
+                BorderColor::all(PANEL_ACCENT.with_alpha(0.45)),
+            ))
+            .with_children(|p| {
+                p.spawn(title_button("Singleplayer", ButtonStyles::subtle()))
+                    .observe(goto_state(MainMenuSubState::Singleplayer));
+                p.spawn(title_button("Multiplayer", ButtonStyles::subtle()))
+                    .observe(goto_state(MainMenuSubState::Multiplayer));
+                p.spawn(title_button("Settings", ButtonStyles::subtle()))
+                    .observe(goto_state(MainMenuSubState::Settings));
+                p.spawn(divider());
+                p.spawn(title_button("Quit", ButtonStyles::muted())).observe(quit_game);
+            });
+        });
     });
 }
 

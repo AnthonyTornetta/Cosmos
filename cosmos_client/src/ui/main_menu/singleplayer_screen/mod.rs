@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use bevy::{color::palettes::css, ecs::relationship::RelatedSpawnerCommands, input_focus::InputFocus, prelude::*};
+use bevy::{ecs::relationship::RelatedSpawnerCommands, prelude::*};
 use cosmos_core::{
     settings::{WorldGamemode, WorldSettings},
     state::GameState,
@@ -22,10 +22,14 @@ use crate::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
             checkbox::{Checkbox, checkbox},
             modal::confirm_modal::{ConfirmModal, ConfirmModalComplete, TextModalButtons},
+            panel::{menu_button, panel, panel_header_with_close, text_font},
+            scrollable_container::ScrollBox,
             text_input::{InputValue, PlaceholderText, TextInput},
-            window::GuiWindow,
         },
-        constants::{PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_RADIUS, PANEL_TEXT},
+        constants::{
+            CONTROL_RADIUS, NEGATIVE_COLOR, PANEL_ACCENT, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_ROW,
+            PANEL_ROW_HOVER, PANEL_SELECTED, PANEL_TEXT, SECTION_RADIUS,
+        },
         font::DefaultFont,
         main_menu::{MainMenuRootUiNode, MainMenuSubState, MainMenuSystemSet, in_main_menu_state},
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue, add_reactable_type},
@@ -50,9 +54,6 @@ struct Planets;
 struct Merchants;
 
 // END FLAGS
-
-#[derive(Component)]
-struct CreateWorldUi;
 
 #[derive(Debug, Clone, Component, PartialEq, Eq, Default)]
 struct WorldNameText(String);
@@ -91,6 +92,24 @@ impl ReactableValue for WorldNameErrorMessage {
     }
 }
 
+#[derive(Component)]
+/// The root of the singleplayer menu
+struct SingleplayerMenu;
+
+#[derive(Component, Debug, Clone, PartialEq, Eq, Default)]
+/// The world that will be played or deleted
+struct SelectedWorld(Option<String>);
+
+#[derive(Component, Debug)]
+struct WorldRow(String);
+
+#[derive(Component)]
+/// The play + delete buttons, hidden when no world is selected
+struct WorldActions;
+
+#[derive(Component)]
+struct PlayButtonText;
+
 fn create_singleplayer_screen(mut commands: Commands, q_ui_root: Query<Entity, With<MainMenuRootUiNode>>, font: Res<DefaultFont>) {
     let Ok(main_menu_root) = q_ui_root.single() else {
         warn!("No main menu UI root.");
@@ -102,669 +121,440 @@ fn create_singleplayer_screen(mut commands: Commands, q_ui_root: Query<Entity, W
     });
 }
 
-fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFont) {
-    let _text_style_small = TextFont {
-        font_size: FontSize::Px(24.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
+fn label(font: &DefaultFont, text: &str) -> impl Bundle {
+    (Text::new(text), text_font(font, 16.0), TextColor(PANEL_MUTED_TEXT))
+}
 
-    let cool_blue = Srgba::hex("00FFFF").unwrap();
-
-    let _text_style = TextFont {
-        font_size: FontSize::Px(32.0),
-        font: default_font.get().into(),
-        ..Default::default()
-    };
-
-    let bg = BackgroundColor(Srgba::hex("#111111").unwrap().into());
-
-    p.spawn((
-        Name::new("Header"),
+fn text_field(font: &DefaultFont) -> impl Bundle {
+    (
+        text_font(font, 19.0),
+        TextColor(PANEL_TEXT),
+        BackgroundColor(PANEL_INSET_BACKGROUND),
+        BorderColor::all(PANEL_DIVIDER),
         Node {
-            height: Val::Px(100.0),
             width: Val::Percent(100.0),
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
             ..Default::default()
         },
+    )
+}
+
+fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, font: &DefaultFont) {
+    let mut existing_worlds = WalkDir::new("./worlds/")
+        .max_depth(1)
+        .into_iter()
+        .flatten()
+        .skip(1) // The first is always the root "worlds" folder
+        .filter(|x| x.file_type().is_dir())
+        .map(|x| x.file_name().to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    existing_worlds.sort_by_key(|w| w.to_lowercase());
+
+    let (node, bg, border) = panel(1100.0);
+    let mut ecmds = p.spawn((
+        Name::new("Singleplayer Menu"),
+        SingleplayerMenu,
+        Node {
+            height: Val::Px(700.0),
+            ..node
+        },
         bg,
-    ))
-    .with_children(|p| {
-        p.spawn((
-            Text::new("Select World"),
-            Node {
-                margin: UiRect::all(Val::Auto),
-                ..Default::default()
-            },
-            TextFont {
-                font: default_font.get().into(),
-                font_size: FontSize::Px(52.0),
-                ..Default::default()
-            },
-        ));
-    });
+        border,
+        SelectedWorld(existing_worlds.first().cloned()),
+        WorldNameErrorMessage::default(),
+        WorldNameText("".into()),
+        SeedText("".into()),
+    ));
+    let ui_ent = ecmds.id();
 
-    p.spawn((Node {
-        scrollbar_width: 4.0,
-        overflow: Overflow::scroll_y(),
-        flex_grow: 1.0,
-        margin: UiRect::horizontal(Val::Auto),
-        width: Val::Percent(100.0),
-        max_width: Val::Px(800.0),
-        ..Default::default()
-    },))
-        .with_children(|p| {
-            p.spawn(Node {
-                flex_grow: 1.0,
-                align_items: AlignItems::Center,
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            })
-            .with_children(|p| {
-                let existing_worlds = WalkDir::new("./worlds/")
-                    .max_depth(1)
-                    .into_iter()
-                    .flatten()
-                    .skip(1) // The first is always the root "worlds" folder
-                    .filter(|x| x.file_type().is_dir())
-                    .map(|x| x.file_name().to_string_lossy().to_string())
-                    .collect::<Vec<_>>();
-
-                if existing_worlds.is_empty() {
-                    p.spawn((
-                        Text::new("No Worlds :("),
-                        TextFont {
-                            font: default_font.get().into(),
-                            font_size: FontSize::Px(40.0),
-                            ..Default::default()
-                        },
-                        Node {
-                            margin: UiRect::all(Val::Px(50.0)),
-                            ..Default::default()
-                        },
-                    ));
-
-                    p.spawn((
-                        Text::new("Create One Below"),
-                        TextFont {
-                            font: default_font.get().into(),
-                            font_size: FontSize::Px(24.0),
-                            ..Default::default()
-                        },
-                        Node {
-                            margin: UiRect::all(Val::Px(10.0)),
-                            ..Default::default()
-                        },
-                    ));
-                } else {
-                    for world in existing_worlds {
-                        let mut ecmds = p.spawn(Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Px(100.0),
-                            ..Default::default()
-                        });
-
-                        let world_entry_entity = ecmds.id();
-
-                        ecmds.with_children(|p| {
-                            let world_moved = world.clone();
-                            p.spawn((
-                                CosmosButton {
-                                    text: Some((
-                                        "PLAY".into(),
-                                        TextFont {
-                                            font: default_font.get().into(),
-                                            font_size: FontSize::Px(24.0),
-                                            ..Default::default()
-                                        },
-                                        Default::default(),
-                                    )),
-                                    button_styles: Some(ButtonStyles {
-                                        background_color: Srgba::hex("#00000044").unwrap().into(),
-                                        hover_background_color: Srgba::hex("#00FFFF66").unwrap().into(),
-                                        press_background_color: Srgba::hex("#00FFFF99").unwrap().into(),
-                                        ..Default::default()
-                                    }),
-                                    ..Default::default()
-                                },
-                                Node {
-                                    width: Val::Px(120.0),
-                                    height: Val::Px(80.0),
-                                    margin: UiRect {
-                                        left: Val::ZERO,
-                                        right: Val::Px(50.0),
-                                        top: Val::Auto,
-                                        bottom: Val::Auto,
-                                    },
-                                    ..Default::default()
-                                },
-                            ))
-                            .observe(
-                                move |_: On<ButtonEvent>, commands: Commands, state: ResMut<NextState<GameState>>| {
-                                    let port =
-                                        start_server_for_world(&world_moved, WorldStart::Load).expect("Couldn't start existing world?");
-                                    trigger_connection(port, state, commands);
-                                },
-                            );
-
-                            p.spawn((
-                                Node {
-                                    margin: UiRect::vertical(Val::Auto),
-                                    ..Default::default()
-                                },
-                                Text::new(world.replace("_", " ")),
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(32.0),
-                                    ..Default::default()
-                                },
-                            ));
-
-                            let world_moved = world.clone();
-                            p.spawn((
-                                CosmosButton {
-                                    text: Some((
-                                        "DELETE".into(),
-                                        TextFont {
-                                            font: default_font.get().into(),
-                                            font_size: FontSize::Px(24.0),
-                                            ..Default::default()
-                                        },
-                                        Default::default(),
-                                    )),
-                                    button_styles: Some(ButtonStyles {
-                                        background_color: Srgba::hex("#00000044").unwrap().into(),
-                                        hover_background_color: Srgba::hex("#ff000066").unwrap().into(),
-                                        press_background_color: Srgba::hex("#ff000099").unwrap().into(),
-                                        ..Default::default()
-                                    }),
-                                    ..Default::default()
-                                },
-                                Node {
-                                    width: Val::Px(120.0),
-                                    height: Val::Px(80.0),
-                                    margin: UiRect {
-                                        left: Val::Auto,
-                                        right: Val::Px(50.0),
-                                        top: Val::Auto,
-                                        bottom: Val::Auto,
-                                    },
-                                    ..Default::default()
-                                },
-                            ))
-                            .observe(move |_: On<ButtonEvent>, mut commands: Commands| {
-                                let prompt = format!("Are you sure you want to delete {}?", world_moved.replace("_", " "));
-                                let world = world_moved.clone();
-                                commands
-                                    .spawn(ConfirmModal {
-                                        prompt,
-                                        buttons: TextModalButtons::YesNo,
-                                    })
-                                    .observe(move |e: On<ConfirmModalComplete>, mut commands: Commands| {
-                                        if !e.confirmed {
-                                            return;
-                                        }
-
-                                        if let Err(e) = trash::delete(format!("worlds/{world}")) {
-                                            error!("Error deleting world {world} - {e:?}");
-                                        }
-                                        commands.entity(world_entry_entity).despawn();
-                                    });
-                            });
-                        });
-                    }
-                }
-            });
+    ecmds.with_children(|p| {
+        panel_header_with_close(p, font, "Select World", |_: On<ButtonEvent>, mut mms: ResMut<MainMenuSubState>| {
+            *mms = MainMenuSubState::TitleScreen
         });
 
-    p.spawn((
-        bg,
-        Name::new("Bottom Bar"),
-        Node {
-            padding: UiRect::all(Val::Px(20.0)),
-            width: Val::Percent(100.0),
-            align_content: AlignContent::Center,
-            justify_content: JustifyContent::Center,
+        p.spawn(Node {
+            flex_grow: 1.0,
+            min_height: Val::Px(0.0),
+            column_gap: Val::Px(24.0),
+            padding: UiRect::all(Val::Px(24.0)),
             ..Default::default()
-        },
-    ))
-    .with_children(|p| {
-        p.spawn((
-            Name::new("Cancel"),
-            BorderColor::all(cool_blue),
-            Node {
-                margin: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
+        })
+        .with_children(|p| {
+            // World list
+            p.spawn((
+                BackgroundColor(PANEL_INSET_BACKGROUND),
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(Val::Px(8.0)),
+                    border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                     ..Default::default()
-                }),
-                text: Some((
-                    "Cancel".into(),
-                    TextFont {
-                        font: default_font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                    Default::default(),
-                )),
-                ..Default::default()
-            },
-        ))
-        .observe(|_: On<ButtonEvent>, mut mms: ResMut<MainMenuSubState>| *mms = MainMenuSubState::TitleScreen);
-
-        p.spawn((
-            Name::new("Create World"),
-            BorderColor::all(cool_blue),
-            Node {
-                margin: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
-                    ..Default::default()
-                }),
-                text: Some((
-                    "Create World".into(),
-                    TextFont {
-                        font: default_font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                    Default::default(),
-                )),
-                ..Default::default()
-            },
-        ))
-        .observe(
-            |_: On<ButtonEvent>,
-             q_already_exists: Query<(), With<CreateWorldUi>>,
-             mut commands: Commands,
-             default_font: Res<DefaultFont>,
-             mut input_focus: ResMut<InputFocus>| {
-                if !q_already_exists.is_empty() {
-                    return;
-                }
-
-                let mut ecmds = commands.spawn((
-                    CreateWorldUi,
-                    BackgroundColor(Srgba::hex("#00000033").unwrap().into()),
+                },
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    ScrollBox::default(),
                     Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        position_type: PositionType::Absolute,
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
                         ..Default::default()
                     },
-                    WorldNameErrorMessage::default(),
-                    WorldNameText("".into()),
-                    SeedText("".into()),
-                ));
-
-                let window_ent = ecmds.id();
-
-                ecmds.with_children(|p| {
-                    p.spawn((
-                        BackgroundColor(PANEL_BACKGROUND),
-                        BorderColor::all(PANEL_ACCENT),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            margin: UiRect::all(Val::Auto),
-                            width: Val::Percent(100.0),
-                            max_width: Val::Px(800.0),
-                            max_height: Val::Px(800.0),
-                            height: Val::Percent(100.0),
-                            border: UiRect::all(Val::Px(2.0)),
-                            border_radius: BorderRadius::all(Val::Px(PANEL_RADIUS)),
-                            flex_direction: FlexDirection::Column,
-                            ..Default::default()
-                        },
-                        Name::new("Create World Modal"),
-                    ))
+                ))
+                .with_children(|p| {
+                    p.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::right(Val::Px(8.0)),
+                        ..Default::default()
+                    })
                     .with_children(|p| {
-                        let mut title_bar = p.spawn((
-                            Name::new("Title Bar"),
-                            PickingInteraction::None,
-                            Node {
-                                display: Display::Flex,
-                                flex_direction: FlexDirection::Row,
-                                justify_content: JustifyContent::SpaceBetween,
-                                align_items: AlignItems::Center,
-                                width: Val::Percent(100.0),
-                                height: Val::Px(GuiWindow::TITLE_BAR_HEIGHT_PX),
-                                padding: UiRect::horizontal(Val::Px(24.0)),
-                                border: UiRect::bottom(Val::Px(1.0)),
-                                ..default()
-                            },
-                            BorderColor::all(PANEL_DIVIDER),
-                        ));
-
-                        title_bar.with_children(|parent| {
-                            parent.spawn((
-                                Name::new("Title Text"),
-                                Text::new("Create World"),
-                                TextColor(PANEL_TEXT),
-                                TextFont {
-                                    font_size: FontSize::Px(28.0),
-                                    font: default_font.clone().into(),
-                                    ..Default::default()
-                                },
-                                TextLayout {
-                                    justify: Justify::Center,
+                        if existing_worlds.is_empty() {
+                            p.spawn((
+                                Text::new("You don't have any worlds yet."),
+                                text_font(font, 20.0),
+                                TextColor(PANEL_MUTED_TEXT),
+                                Node {
+                                    margin: UiRect::all(Val::Px(16.0)),
                                     ..Default::default()
                                 },
                             ));
-                        });
+                        }
 
-                        p.spawn(Node {
-                            flex_direction: FlexDirection::Column,
-                            flex_grow: 1.0,
-                            margin: UiRect::all(Val::Px(10.0)),
-                            ..Default::default()
-                        })
-                        .with_children(|p| {
+                        for world in existing_worlds.iter() {
                             p.spawn((
-                                Text::new("World Name"),
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
+                                Name::new(format!("World ({world})")),
+                                WorldRow(world.clone()),
+                                CosmosButton::default(),
+                                BackgroundColor(PANEL_ROW),
+                                BorderColor::all(Color::NONE),
                                 Node {
-                                    margin: UiRect::vertical(Val::Px(10.0)),
-                                    ..Default::default()
-                                },
-                            ));
-                            input_focus.set(
-                                p.spawn((
-                                    BindValues::<WorldNameText>::new(vec![BindValue::new(window_ent, ReactableFields::Value)]),
-                                    PlaceholderText::from("World Name"),
-                                    TextInput { ..Default::default() },
-                                    InputValue::new(""),
-                                    BackgroundColor(Srgba::hex("#222222").unwrap().into()),
-                                    BorderColor::all(css::GREY),
-                                    Node {
-                                        padding: UiRect::all(Val::Px(8.0)),
-                                        border: UiRect::all(Val::Px(1.0)),
-                                        width: Val::Percent(100.0),
-                                        margin: UiRect::vertical(Val::Px(10.0)),
-                                        ..Default::default()
-                                    },
-                                    TextFont {
-                                        font: default_font.get().into(),
-                                        font_size: FontSize::Px(24.0),
-                                        ..Default::default()
-                                    },
-                                ))
-                                .id(),
-                                bevy::input_focus::FocusCause::Auto,
-                            );
-
-                            p.spawn((
-                                BindValues::<WorldNameErrorMessage>::new(vec![
-                                    BindValue::new(window_ent, ReactableFields::Text { section: 0 }),
-                                    BindValue::new(
-                                        window_ent,
-                                        ReactableFields::Visibility {
-                                            hidden_value: "".into(),
-                                            visibile_value: Display::Flex,
-                                        },
-                                    ),
-                                ]),
-                                Text::new(""),
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                                TextColor(css::RED.into()),
-                                Node {
-                                    margin: UiRect::vertical(Val::Px(10.0)),
-                                    ..Default::default()
-                                },
-                            ));
-
-                            p.spawn((
-                                Text::new("Seed"),
-                                Node {
-                                    margin: UiRect::vertical(Val::Px(10.0)),
-                                    ..Default::default()
-                                },
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                            ));
-                            p.spawn((
-                                BindValues::<SeedText>::new(vec![BindValue::new(window_ent, ReactableFields::Value)]),
-                                PlaceholderText::from("Leave empty for random seed"),
-                                TextInput::default(),
-                                InputValue::new(""),
-                                BackgroundColor(Srgba::hex("#222222").unwrap().into()),
-                                BorderColor::all(css::GREY),
-                                Node {
-                                    padding: UiRect::all(Val::Px(8.0)),
+                                    padding: UiRect::axes(Val::Px(16.0), Val::Px(16.0)),
                                     border: UiRect::all(Val::Px(1.0)),
-                                    width: Val::Percent(100.0),
-                                    margin: UiRect::vertical(Val::Px(10.0)),
+                                    border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                                     ..Default::default()
                                 },
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                            ));
-
-                            p.spawn((
-                                Text::new("World Settings"),
-                                TextFont {
-                                    font: default_font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                                Node {
-                                    margin: UiRect::all(Val::Px(20.0)),
-                                    ..Default::default()
-                                },
-                            ));
-
-                            p.spawn((Node {
-                                margin: UiRect::horizontal(Val::Px(20.0)),
-                                flex_grow: 1.0,
-                                flex_direction: FlexDirection::Column,
-                                ..Default::default()
-                            },))
-                                .with_children(|p| {
-                                    fn make_thing<T: Component>(
-                                        p: &mut RelatedSpawnerCommands<'_, ChildOf>,
-                                        default_font: &DefaultFont,
-                                        text: &str,
-                                        comp: T,
-                                        cb: Checkbox,
-                                    ) {
-                                        p.spawn(Node {
-                                            margin: UiRect::vertical(Val::Px(10.0)),
-                                            ..Default::default()
-                                        })
-                                        .with_children(|p| {
-                                            p.spawn((comp, checkbox(cb)));
-                                            p.spawn((
-                                                Text::new(text),
-                                                TextFont {
-                                                    font: default_font.get().into(),
-                                                    font_size: FontSize::Px(20.0),
-                                                    ..Default::default()
-                                                },
-                                                Node {
-                                                    margin: UiRect::left(Val::Px(10.0)),
-                                                    ..Default::default()
-                                                },
-                                            ));
-                                        });
-                                    }
-
-                                    make_thing(p, &default_font, "Creative", CreativeWorld, Checkbox::Disabled);
-                                    make_thing(p, &default_font, "Peaceful", PeacefulWorld, Checkbox::Disabled);
-                                    make_thing(p, &default_font, "Planets", Planets, Checkbox::Enabled);
-                                    make_thing(p, &default_font, "Asteroids", Asteroids, Checkbox::Enabled);
-                                    make_thing(p, &default_font, "Merchants", Merchants, Checkbox::Enabled);
-                                });
-
-                            p.spawn(Node {
-                                width: Val::Percent(100.0),
-                                margin: UiRect::top(Val::Auto),
-                                ..Default::default()
-                            })
+                            ))
+                            .observe(on_click_world_row)
                             .with_children(|p| {
                                 p.spawn((
-                                    Node {
-                                        margin: UiRect::all(Val::Px(8.0)),
-                                        border: UiRect::all(Val::Px(2.0)),
-                                        flex_grow: 1.0,
-                                        height: Val::Px(70.0),
-                                        ..Default::default()
-                                    },
-                                    BorderColor::all(css::GREY),
-                                    CosmosButton {
-                                        button_styles: Some(ButtonStyles {
-                                            background_color: Srgba::hex("232323").unwrap().into(),
-                                            hover_background_color: Srgba::hex("222222").unwrap().into(),
-                                            press_background_color: Srgba::hex("111111").unwrap().into(),
-                                            ..Default::default()
-                                        }),
-                                        text: Some((
-                                            "Cancel".into(),
-                                            TextFont {
-                                                font: default_font.get().into(),
-                                                font_size: FontSize::Px(24.0),
-                                                ..Default::default()
-                                            },
-                                            Default::default(),
-                                        )),
-                                        ..Default::default()
-                                    },
-                                ))
-                                .observe(move |_: On<ButtonEvent>, mut commands: Commands| {
-                                    commands.entity(window_ent).despawn();
-                                });
-
-                                p.spawn((
-                                    Node {
-                                        margin: UiRect::all(Val::Px(8.0)),
-                                        border: UiRect::all(Val::Px(2.0)),
-                                        flex_grow: 1.0,
-                                        height: Val::Px(70.0),
-                                        ..Default::default()
-                                    },
-                                    BorderColor::all(css::GREY),
-                                    CosmosButton {
-                                        button_styles: Some(ButtonStyles {
-                                            background_color: Srgba::hex("232323").unwrap().into(),
-                                            hover_background_color: Srgba::hex("222222").unwrap().into(),
-                                            press_background_color: Srgba::hex("111111").unwrap().into(),
-                                            ..Default::default()
-                                        }),
-                                        text: Some((
-                                            "Create".into(),
-                                            TextFont {
-                                                font: default_font.get().into(),
-                                                font_size: FontSize::Px(24.0),
-                                                ..Default::default()
-                                            },
-                                            Default::default(),
-                                        )),
-                                        ..Default::default()
-                                    },
-                                ))
-                                .observe(
-                                    move |_: On<ButtonEvent>,
-                                          state: ResMut<NextState<GameState>>,
-                                          mut commands: Commands,
-                                          mut q_error_message: Query<&mut WorldNameErrorMessage>,
-                                          q_seed_text: Query<&SeedText>,
-                                          q_world_name_text: Query<&WorldNameText>,
-
-                                          q_creative: Query<&Checkbox, With<CreativeWorld>>,
-                                          q_peaceful: Query<&Checkbox, With<PeacefulWorld>>,
-                                          q_planets: Query<&Checkbox, With<Planets>>,
-                                          q_merchants: Query<&Checkbox, With<Merchants>>,
-                                          q_asteroids: Query<&Checkbox, With<Asteroids>>| {
-                                        let seed = q_seed_text.single().cloned().unwrap_or_default();
-                                        let world_name = q_world_name_text.single().cloned().unwrap_or_default();
-
-                                        let settings = WorldCreateSettings {
-                                            settings: WorldSettings {
-                                                gamemode: if q_creative.single().unwrap().get() {
-                                                    WorldGamemode::Creative
-                                                } else {
-                                                    WorldGamemode::Survival
-                                                },
-                                                asteroids: q_asteroids.single().unwrap().get(),
-                                                planets: q_planets.single().unwrap().get(),
-                                                peaceful: q_peaceful.single().unwrap().get(),
-                                                merchant_ships: q_merchants.single().unwrap().get(),
-                                                storyteller: Default::default(),
-                                            },
-                                            seed: if seed.0.is_empty() { None } else { Some(seed.0.as_str()) },
-                                        };
-
-                                        match start_server_for_world(&world_name.0, WorldStart::Create(settings)) {
-                                            Err(e) => {
-                                                for mut msg in q_error_message.iter_mut() {
-                                                    match e {
-                                                        WorldStartError::EmptyWorldName => {
-                                                            msg.0 = "World name cannot be empty".to_string();
-                                                        }
-                                                        WorldStartError::WorldNameTooLong => {
-                                                            msg.0 = "World name cannot exceed 40 characters".to_string();
-                                                        }
-                                                        WorldStartError::InvalidName(c) => {
-                                                            msg.0 = format!("World name cannot contain '{c}'");
-                                                        }
-                                                        WorldStartError::CouldNotFindPort => {
-                                                            msg.0 = "Error starting server (port error). Please try again".into();
-                                                        }
-                                                        WorldStartError::MissingServerExecutable => {
-                                                            msg.0 = "Could not find server executable file. Please verify your installation"
-                                                                .into()
-                                                        }
-                                                        WorldStartError::AlreadyExists => {
-                                                            msg.0 = "This world already exists, please choose a different name".into()
-                                                        }
-                                                        WorldStartError::Misc => {
-                                                            msg.0 = "Something unexpected happened. Please check logs".into()
-                                                        }
-                                                    }
-                                                }
-                                                error!("{e:?}");
-                                            }
-                                            Ok(port) => {
-                                                commands.entity(window_ent).despawn();
-                                                trigger_connection(port, state, commands);
-                                            }
-                                        }
-                                    },
-                                );
+                                    Text::new(world.replace("_", " ")),
+                                    text_font(font, 21.0),
+                                    TextColor(PANEL_TEXT),
+                                    Pickable::IGNORE,
+                                ));
                             });
-                        });
+                        }
                     });
                 });
-            },
-        );
+
+                p.spawn((
+                    WorldActions,
+                    Node {
+                        column_gap: Val::Px(10.0),
+                        padding: UiRect::all(Val::Px(8.0)),
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    },
+                ))
+                .with_children(|p| {
+                    let (btn, node) = menu_button(font, "Delete", ButtonStyles::subtle_danger());
+                    p.spawn((
+                        btn,
+                        Node {
+                            width: Val::Px(150.0),
+                            height: Val::Px(56.0),
+                            ..node
+                        },
+                    ))
+                    .observe(on_delete_world);
+
+                    p.spawn((
+                        CosmosButton {
+                            button_styles: Some(ButtonStyles::primary()),
+                            ..Default::default()
+                        },
+                        Node {
+                            flex_grow: 1.0,
+                            height: Val::Px(56.0),
+                            border_radius: BorderRadius::all(Val::Px(10.0)),
+                            ..Default::default()
+                        },
+                    ))
+                    .observe(on_play_world)
+                    .with_children(|p| {
+                        p.spawn((
+                            PlayButtonText,
+                            Text::new(""),
+                            text_font(font, 24.0),
+                            TextColor(PANEL_TEXT),
+                            Pickable::IGNORE,
+                        ));
+                    });
+                });
+            });
+
+            // Create world
+            p.spawn((
+                Name::new("Create World"),
+                BackgroundColor(PANEL_INSET_BACKGROUND),
+                Node {
+                    width: Val::Px(380.0),
+                    flex_shrink: 0.0,
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0),
+                    padding: UiRect::all(Val::Px(22.0)),
+                    border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
+                    ..Default::default()
+                },
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Text::new("Create World"),
+                    text_font(font, 24.0),
+                    TextColor(PANEL_TEXT),
+                    Node {
+                        margin: UiRect::bottom(Val::Px(8.0)),
+                        ..Default::default()
+                    },
+                ));
+
+                p.spawn(label(font, "World Name"));
+                p.spawn((
+                    BindValues::<WorldNameText>::new(vec![BindValue::new(ui_ent, ReactableFields::Value)]),
+                    PlaceholderText::from("World Name"),
+                    TextInput::default(),
+                    InputValue::new(""),
+                    text_field(font),
+                ));
+
+                p.spawn((
+                    BindValues::<WorldNameErrorMessage>::new(vec![
+                        BindValue::new(ui_ent, ReactableFields::Text { section: 0 }),
+                        BindValue::new(
+                            ui_ent,
+                            ReactableFields::Visibility {
+                                hidden_value: "".into(),
+                                visibile_value: Display::Flex,
+                            },
+                        ),
+                    ]),
+                    Text::new(""),
+                    text_font(font, 15.0),
+                    TextColor(NEGATIVE_COLOR),
+                ));
+
+                p.spawn((
+                    label(font, "Seed"),
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        ..Default::default()
+                    },
+                ));
+                p.spawn((
+                    BindValues::<SeedText>::new(vec![BindValue::new(ui_ent, ReactableFields::Value)]),
+                    PlaceholderText::from("Random"),
+                    TextInput::default(),
+                    InputValue::new(""),
+                    text_field(font),
+                ));
+
+                p.spawn((
+                    label(font, "World Settings"),
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        ..Default::default()
+                    },
+                ));
+
+                fn world_setting<T: Component>(
+                    p: &mut RelatedSpawnerCommands<'_, ChildOf>,
+                    font: &DefaultFont,
+                    text: &str,
+                    comp: T,
+                    cb: Checkbox,
+                ) {
+                    p.spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(10.0),
+                        ..Default::default()
+                    })
+                    .with_children(|p| {
+                        p.spawn((comp, checkbox(cb)));
+                        p.spawn((Text::new(text), text_font(font, 18.0), TextColor(PANEL_TEXT)));
+                    });
+                }
+
+                world_setting(p, font, "Creative", CreativeWorld, Checkbox::Disabled);
+                world_setting(p, font, "Peaceful", PeacefulWorld, Checkbox::Disabled);
+                world_setting(p, font, "Planets", Planets, Checkbox::Enabled);
+                world_setting(p, font, "Asteroids", Asteroids, Checkbox::Enabled);
+                world_setting(p, font, "Merchants", Merchants, Checkbox::Enabled);
+
+                p.spawn(Node {
+                    flex_grow: 1.0,
+                    ..Default::default()
+                });
+
+                let (btn, node) = menu_button(font, "Create", ButtonStyles::subtle());
+                p.spawn((
+                    btn,
+                    Node {
+                        height: Val::Px(52.0),
+                        ..node
+                    },
+                ))
+                .observe(on_create_world);
+            });
+        });
     });
+}
+
+fn on_click_world_row(ev: On<ButtonEvent>, q_row: Query<&WorldRow>, mut q_selected: Query<&mut SelectedWorld>) {
+    let Ok(row) = q_row.get(ev.0) else {
+        return;
+    };
+
+    for mut selected in q_selected.iter_mut() {
+        selected.set_if_neq(SelectedWorld(Some(row.0.clone())));
+    }
+}
+
+fn on_play_world(_: On<ButtonEvent>, q_selected: Query<&SelectedWorld>, commands: Commands, state: ResMut<NextState<GameState>>) {
+    let Some(world) = q_selected.single().ok().and_then(|x| x.0.as_ref()) else {
+        return;
+    };
+
+    let port = start_server_for_world(world, WorldStart::Load).expect("Couldn't start existing world?");
+    trigger_connection(port, state, commands);
+}
+
+fn on_delete_world(_: On<ButtonEvent>, q_selected: Query<&SelectedWorld>, mut commands: Commands) {
+    let Some(world) = q_selected.single().ok().and_then(|x| x.0.clone()) else {
+        return;
+    };
+
+    let prompt = format!("Are you sure you want to delete {}?", world.replace("_", " "));
+    commands
+        .spawn(ConfirmModal {
+            prompt,
+            buttons: TextModalButtons::YesNo,
+        })
+        .observe(move |e: On<ConfirmModalComplete>, mut mms: ResMut<MainMenuSubState>| {
+            if !e.confirmed {
+                return;
+            }
+
+            if let Err(e) = trash::delete(format!("worlds/{world}")) {
+                error!("Error deleting world {world} - {e:?}");
+            }
+
+            // Rebuilds the menu, so the deleted world is gone
+            mms.set_changed();
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn on_create_world(
+    _: On<ButtonEvent>,
+    state: ResMut<NextState<GameState>>,
+    commands: Commands,
+    mut q_error_message: Query<&mut WorldNameErrorMessage>,
+    q_seed_text: Query<&SeedText>,
+    q_world_name_text: Query<&WorldNameText>,
+    q_creative: Query<&Checkbox, With<CreativeWorld>>,
+    q_peaceful: Query<&Checkbox, With<PeacefulWorld>>,
+    q_planets: Query<&Checkbox, With<Planets>>,
+    q_merchants: Query<&Checkbox, With<Merchants>>,
+    q_asteroids: Query<&Checkbox, With<Asteroids>>,
+) {
+    let seed = q_seed_text.single().cloned().unwrap_or_default();
+    let world_name = q_world_name_text.single().cloned().unwrap_or_default();
+
+    let settings = WorldCreateSettings {
+        settings: WorldSettings {
+            gamemode: if q_creative.single().unwrap().get() {
+                WorldGamemode::Creative
+            } else {
+                WorldGamemode::Survival
+            },
+            asteroids: q_asteroids.single().unwrap().get(),
+            planets: q_planets.single().unwrap().get(),
+            peaceful: q_peaceful.single().unwrap().get(),
+            merchant_ships: q_merchants.single().unwrap().get(),
+            storyteller: Default::default(),
+        },
+        seed: if seed.0.is_empty() { None } else { Some(seed.0.as_str()) },
+    };
+
+    match start_server_for_world(&world_name.0, WorldStart::Create(settings)) {
+        Err(e) => {
+            for mut msg in q_error_message.iter_mut() {
+                msg.0 = match e {
+                    WorldStartError::EmptyWorldName => "World name cannot be empty".to_string(),
+                    WorldStartError::WorldNameTooLong => "World name cannot exceed 40 characters".to_string(),
+                    WorldStartError::InvalidName(c) => format!("World name cannot contain '{c}'"),
+                    WorldStartError::CouldNotFindPort => "Error starting server (port error). Please try again".into(),
+                    WorldStartError::MissingServerExecutable => {
+                        "Could not find server executable file. Please verify your installation".into()
+                    }
+                    WorldStartError::AlreadyExists => "A world with this name already exists".into(),
+                    WorldStartError::Misc => "Something unexpected happened. Please check logs".into(),
+                };
+            }
+            error!("{e:?}");
+        }
+        Ok(port) => {
+            trigger_connection(port, state, commands);
+        }
+    }
+}
+
+/// Shows the selected world, and what the play button will do
+fn update_selected_world(
+    q_selected: Query<&SelectedWorld, Changed<SelectedWorld>>,
+    mut q_actions: Query<&mut Node, With<WorldActions>>,
+    mut q_play_text: Query<&mut Text, With<PlayButtonText>>,
+) {
+    let Ok(selected) = q_selected.single() else {
+        return;
+    };
+
+    for mut node in q_actions.iter_mut() {
+        node.display = if selected.0.is_some() { Display::Flex } else { Display::None };
+    }
+
+    if let Some(world) = &selected.0 {
+        for mut text in q_play_text.iter_mut() {
+            text.0 = format!("Play {}", world.replace("_", " "));
+        }
+    }
+}
+
+fn style_world_rows(
+    q_selected: Query<&SelectedWorld>,
+    mut q_rows: Query<(&WorldRow, Option<&PickingInteraction>, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    let Ok(selected) = q_selected.single() else {
+        return;
+    };
+
+    for (row, interaction, mut bg, mut border) in q_rows.iter_mut() {
+        let hovered = interaction.is_some_and(|i| *i != PickingInteraction::None);
+
+        let (bg_color, border_color) = if selected.0.as_ref() == Some(&row.0) {
+            (PANEL_SELECTED, PANEL_ACCENT)
+        } else if hovered {
+            (PANEL_ROW_HOVER, Color::NONE)
+        } else {
+            (PANEL_ROW, Color::NONE)
+        };
+
+        bg.set_if_neq(BackgroundColor(bg_color));
+        border.set_if_neq(BorderColor::all(border_color));
+    }
 }
 
 #[derive(Debug, Error, Display)]
@@ -989,5 +779,11 @@ pub(super) fn register(app: &mut App) {
             .run_if(in_main_menu_state(MainMenuSubState::Singleplayer))
             .run_if(resource_exists_and_changed::<MainMenuSubState>)
             .in_set(MainMenuSystemSet::InitializeMenu),
+    )
+    .add_systems(
+        Update,
+        (update_selected_world, style_world_rows)
+            .run_if(in_main_menu_state(MainMenuSubState::Singleplayer))
+            .in_set(MainMenuSystemSet::UpdateMenu),
     );
 }

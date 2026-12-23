@@ -55,19 +55,27 @@ fn toggle_menu(
             Node {
                 margin: UiRect::all(Val::Auto),
                 position_type: PositionType::Absolute,
-                width: Val::Px(800.0),
-                height: Val::Px(800.0),
-                border: UiRect::all(Val::Px(2.0)),
+                width: Val::Px(1100.0),
+                max_width: Val::Percent(92.0),
+                height: Val::Px(700.0),
+                max_height: Val::Percent(90.0),
                 ..Default::default()
             },
             OpenMenu::new(0),
         ))
         .with_children(|p| {
             p.spawn((
-                TabbedView { ..Default::default() },
+                TabbedView {
+                    body_styles: Node {
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
+                    flex_grow: 1.0,
+                    min_height: Val::Px(0.0),
                     ..Default::default()
                 },
             ))
@@ -76,6 +84,7 @@ fn toggle_menu(
                     Tab::new("Missions"),
                     Node {
                         flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
                         ..Default::default()
                     },
                     QuestDisplay,
@@ -84,6 +93,8 @@ fn toggle_menu(
                     Tab::new("Faction"),
                     Node {
                         flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
+                        flex_direction: FlexDirection::Column,
                         ..Default::default()
                     },
                     FactionDisplay,

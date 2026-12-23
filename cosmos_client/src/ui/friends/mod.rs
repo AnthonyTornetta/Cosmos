@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use bevy::{color::palettes::css, ecs::relationship::RelatedSpawnerCommands, prelude::*};
+use bevy::{ecs::relationship::RelatedSpawnerCommands, prelude::*};
 use bevy_renet::RenetClient;
 use bevy_renet::steam::steamworks::{FriendFlags, FriendState};
 use cosmos_core::{
@@ -20,12 +20,15 @@ use crate::{
     ui::{
         OpenMenu,
         components::{
-            button::{ButtonEvent, CosmosButton},
+            button::{ButtonEvent, ButtonStyles, CosmosButton},
+            panel::{BACKDROP_COLOR, panel, panel_header_with_close, text_font},
             scrollable_container::ScrollBox,
             show_cursor::ShowCursor,
-            text_input::TextInput,
+            text_input::{PlaceholderText, TextInput},
         },
-        constants::CROSS,
+        constants::{
+            CONTROL_RADIUS, PANEL_ACCENT, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_ROW, PANEL_ROW_HOVER, PANEL_TEXT, SECTION_RADIUS,
+        },
         font::DefaultFont,
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue, add_reactable_type},
     },
@@ -55,10 +58,10 @@ impl Default for InviteFriendsUiBundle {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
                 justify_content: JustifyContent::Center,
-                align_content: AlignContent::Center,
+                align_items: AlignItems::Center,
                 ..Default::default()
             },
-            background_color: BackgroundColor(Srgba::hex("000000aa").unwrap().into()),
+            background_color: BackgroundColor(BACKDROP_COLOR),
             invite_friends_ui: InviteFriendsUi,
             global_z_index: GlobalZIndex(1000),
             open_menu: OpenMenu::new(10),
@@ -101,120 +104,93 @@ fn on_add_invite_friends_ui(
 ) {
     for ent in q_added.iter_mut() {
         commands.entity(ent).insert(FriendSearch("".into())).with_children(|p| {
+            let (node, bg, border) = panel(600.0);
             p.spawn((
                 Node {
-                    width: Val::Px(600.0),
                     height: Val::Percent(80.0),
-                    margin: UiRect::AUTO,
-                    flex_direction: FlexDirection::Column,
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..Default::default()
+                    ..node
                 },
-                BorderColor::all(css::AQUA),
-                BackgroundColor(Srgba::hex("333333").unwrap().into()),
+                bg,
+                border,
             ))
             .with_children(|p| {
-                p.spawn((
-                    BackgroundColor(Srgba::hex("111111").unwrap().into()),
-                    Node {
-                        width: Val::Percent(100.0),
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..Default::default()
-                    },
-                ))
+                panel_header_with_close(p, &font, "Invite Friends", move |_: On<ButtonEvent>, mut commands: Commands| {
+                    commands.entity(ent).remove::<InviteFriendsUi>();
+                });
+
+                p.spawn(Node {
+                    flex_grow: 1.0,
+                    min_height: Val::Px(0.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(16.0),
+                    padding: UiRect::all(Val::Px(24.0)),
+                    ..Default::default()
+                })
                 .with_children(|p| {
                     p.spawn((
+                        TextInput { ..Default::default() },
+                        PlaceholderText::from("Search friends..."),
+                        BindValues::single(BindValue::<FriendSearch>::new(ent, ReactableFields::Value)),
+                        text_font(&font, 19.0),
+                        TextColor(PANEL_TEXT),
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
+                        BorderColor::all(PANEL_DIVIDER),
                         Node {
-                            margin: UiRect {
-                                left: Val::Px(10.0),
-                                top: Val::Auto,
-                                bottom: Val::Auto,
-                                right: Val::Px(10.0),
-                            },
-                            flex_grow: 1.0,
+                            flex_shrink: 0.0,
+                            padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                             ..Default::default()
                         },
-                        TextFont {
-                            font: font.get().into(),
-                            font_size: FontSize::Px(32.0),
-                            ..Default::default()
-                        },
-                        Text::new("Invite Friends"),
                     ));
 
                     p.spawn((
-                        CosmosButton {
-                            text: Some((
-                                CROSS.into(),
-                                TextFont {
-                                    font: font.get().into(),
-                                    font_size: FontSize::Px(32.0),
-                                    ..Default::default()
-                                },
-                                Default::default(),
-                            )),
-                            ..Default::default()
-                        },
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
                         Node {
-                            margin: UiRect::all(Val::Px(5.0)),
+                            flex_grow: 1.0,
+                            min_height: Val::Px(0.0),
                             padding: UiRect::all(Val::Px(8.0)),
+                            border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                             ..Default::default()
                         },
                     ))
-                    .observe(move |_: On<ButtonEvent>, mut commands: Commands| {
-                        commands.entity(ent).remove::<InviteFriendsUi>();
+                    .with_children(|p| {
+                        p.spawn((
+                            Node {
+                                flex_grow: 1.0,
+                                min_height: Val::Px(0.0),
+                                ..Default::default()
+                            },
+                            ScrollBox { ..Default::default() },
+                        ))
+                        .with_children(|p| {
+                            p.spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
+                                padding: UiRect::right(Val::Px(8.0)),
+                                ..Default::default()
+                            })
+                            .with_children(|p| {
+                                let friends = steam_user.client().friends().get_friends(FriendFlags::ALL);
+                                let playing = friends
+                                    .iter()
+                                    .filter(|x| {
+                                        x.game_played()
+                                            .is_some_and(|x| x.game.app_id() == steam_user.client().utils().app_id())
+                                    })
+                                    .collect::<Vec<_>>();
+                                let online = friends
+                                    .iter()
+                                    .filter(|x| !is_offline(x.state()) && !playing.iter().any(|p| p.id() == x.id()))
+                                    .collect::<Vec<_>>();
+                                let offline = friends.iter().filter(|x| is_offline(x.state())).collect::<Vec<_>>();
+
+                                add_friends_to_ui(ent, p, &playing, "In-Game", &font);
+                                add_friends_to_ui(ent, p, &online, "Online", &font);
+                                add_friends_to_ui(ent, p, &offline, "Offline", &font);
+                            });
+                        });
                     });
-                });
-
-                p.spawn((
-                    Node {
-                        width: Val::Auto,
-                        margin: UiRect {
-                            left: Val::Px(10.0),
-                            right: Val::Px(10.0),
-                            top: Val::Px(10.0),
-                            bottom: Val::Px(10.0),
-                        },
-                        padding: UiRect::all(Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(2.0)),
-                        ..Default::default()
-                    },
-                    TextInput { ..Default::default() },
-                    BindValues::single(BindValue::<FriendSearch>::new(ent, ReactableFields::Value)),
-                    BackgroundColor(Srgba::hex("00000066").unwrap().into()),
-                    BorderColor::all(css::WHITE),
-                    TextFont {
-                        font: font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                ));
-
-                p.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        ..Default::default()
-                    },
-                    ScrollBox { ..Default::default() },
-                ))
-                .with_children(|p| {
-                    let friends = steam_user.client().friends().get_friends(FriendFlags::ALL);
-                    let playing = friends
-                        .iter()
-                        .filter(|x| {
-                            x.game_played()
-                                .is_some_and(|x| x.game.app_id() == steam_user.client().utils().app_id())
-                        })
-                        .collect::<Vec<_>>();
-                    let online = friends
-                        .iter()
-                        .filter(|x| !is_offline(x.state()) && !playing.iter().any(|p| p.id() == x.id()))
-                        .collect::<Vec<_>>();
-                    let offline = friends.iter().filter(|x| is_offline(x.state())).collect::<Vec<_>>();
-
-                    add_friends_to_ui(ent, p, &playing, "In-Game", &font);
-                    add_friends_to_ui(ent, p, &online, "Online", &font);
-                    add_friends_to_ui(ent, p, &offline, "Offline", &font);
                 });
             });
         });
@@ -235,25 +211,23 @@ fn on_change_search_term(q_text: Query<&FriendSearch, Changed<FriendSearch>>, mu
     let search = search.0.trim().to_lowercase();
 
     for (mut node, filter) in q_filterable.iter_mut() {
-        node.display = if filter.name.to_lowercase().contains(&search) || filter.nick.as_ref().is_some_and(|n| n.contains(&search)) {
-            Display::default()
-        } else {
-            Display::None
-        };
+        node.display =
+            if filter.name.to_lowercase().contains(&search) || filter.nick.as_ref().is_some_and(|n| n.to_lowercase().contains(&search)) {
+                Display::default()
+            } else {
+                Display::None
+            };
     }
 }
 
 fn add_friends_to_ui(main_ui_ent: Entity, p: &mut RelatedSpawnerCommands<ChildOf>, playing: &[&Friend], title: &str, font: &DefaultFont) {
     if !playing.is_empty() {
         p.spawn((
-            Text::new(title),
+            Text::new(title.to_uppercase()),
+            text_font(font, 14.0),
+            TextColor(PANEL_ACCENT),
             Node {
-                margin: UiRect::all(Val::Px(4.0)),
-                ..Default::default()
-            },
-            TextFont {
-                font_size: FontSize::Px(16.0),
-                font: font.get().into(),
+                margin: UiRect::new(Val::Px(8.0), Val::Px(8.0), Val::Px(10.0), Val::Px(4.0)),
                 ..Default::default()
             },
         ));
@@ -265,23 +239,27 @@ fn add_friends_to_ui(main_ui_ent: Entity, p: &mut RelatedSpawnerCommands<ChildOf
                     nick: friend.nick_name(),
                     name: friend.name(),
                 },
-                BorderColor::all(css::AQUA),
                 Node {
-                    border: UiRect::all(Val::Px(1.0)),
                     width: Val::Percent(100.0),
-                    padding: UiRect::all(Val::Px(10.0)),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(12.0)),
+                    border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                     ..Default::default()
                 },
-                CosmosButton { ..Default::default() },
+                CosmosButton {
+                    button_styles: Some(ButtonStyles {
+                        background_color: PANEL_ROW,
+                        hover_background_color: PANEL_ROW_HOVER,
+                        press_background_color: PANEL_ROW,
+                        ..ButtonStyles::subtle()
+                    }),
+                    ..Default::default()
+                },
             ))
             .with_children(|p| {
                 p.spawn((
                     Text::new(name),
-                    TextFont {
-                        font: font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
+                    text_font(font, 20.0),
+                    TextColor(PANEL_TEXT),
                     Pickable {
                         is_hoverable: false,
                         should_block_lower: false,
