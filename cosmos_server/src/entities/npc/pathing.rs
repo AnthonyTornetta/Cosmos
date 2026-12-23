@@ -152,9 +152,7 @@ fn follow_paths(
             let rotation = Transform::IDENTITY
                 .looking_to(Vec3::new(direction.x, 0.0, direction.y), Vec3::Y)
                 .rotation;
-            if !transform.rotation.abs_diff_eq(rotation, 0.001) {
-                transform.rotation = transform.rotation.slerp_long(rotation, 0.1);
-            }
+            transform.rotation = transform.rotation.slerp(rotation, 0.1).normalize();
         }
     }
 }
