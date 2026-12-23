@@ -7,6 +7,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::netty::sync::events::netty_event::{IdentifiableMessage, NettyMessage, SyncedMessageImpl};
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Where a creative item that's been grabbed should be placed
+pub enum CreativeItemDestination {
+    #[default]
+    /// The item the player is holding with their cursor (in an open inventory)
+    HeldItem,
+    /// A specific slot in the player's own inventory. The existing item in this slot will be
+    /// replaced.
+    InventorySlot(u32),
+}
+
 #[derive(Message, Serialize, Deserialize, Clone, Debug)]
 /// The entity is trying to select an item to put into their creative inventory.
 ///
@@ -16,6 +27,8 @@ pub struct GrabCreativeItemMessage {
     pub quantity: u16,
     /// The item's id
     pub item_id: u16,
+    /// Where this item should be put
+    pub destination: CreativeItemDestination,
 }
 
 impl IdentifiableMessage for GrabCreativeItemMessage {

@@ -11,7 +11,7 @@ use cosmos_core::{
         block_events::BlockMessagesSet,
         data::{BlockData, BlockDataIdentifier},
     },
-    creative::{CreativeTrashHeldItem, GrabCreativeItemMessage},
+    creative::{CreativeItemDestination, CreativeTrashHeldItem, GrabCreativeItemMessage},
     ecs::NeedsDespawned,
     entities::player::creative::Creative,
     inventory::{
@@ -1080,7 +1080,11 @@ fn on_click_creative_item(
         quantity += held_is.quantity();
     }
 
-    nevw_set_item.write(GrabCreativeItemMessage { quantity, item_id });
+    nevw_set_item.write(GrabCreativeItemMessage {
+        quantity,
+        item_id,
+        destination: CreativeItemDestination::HeldItem,
+    });
 }
 
 fn draw_held_item(
