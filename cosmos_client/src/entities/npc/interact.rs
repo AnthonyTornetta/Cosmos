@@ -9,7 +9,7 @@ use bevy_rapier3d::{
 use cosmos_core::{
     block::blocks::fluid::FLUID_COLLISION_GROUP,
     ecs::compute_totally_accurate_global_transform,
-    entities::npc::{InteractWithNpcMessage, NPC, NPC_INTERACTION_DISTANCE},
+    entities::npc::{InteractWithNpcMessage, NPC, NPC_INTERACTION_DISTANCE, StopInteractingWithNpcMessage},
     netty::{client::LocalPlayer, sync::events::client_event::NettyMessageWriter, system_sets::NetworkingSystemsSet},
     state::GameState,
     structure::{shields::SHIELD_COLLISION_GROUP, ship::pilot::Pilot},
@@ -22,6 +22,15 @@ use crate::{
 };
 
 const CROSSHAIR_ID: &str = "cosmos:looking_at_npc";
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+/// Put this on the root of any menu that's part of talking to this NPC.
+///
+/// Once there are no menus left with this for an NPC, the server is told the player is done
+/// talking to it. Moving from one of these menus to another (such as from an NPC's dialogue to its
+/// shop) keeps the conversation going, as long as the new menu is open by the time the old one is
+/// despawned.
+pub struct TalkingToNpc(pub Entity);
 
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 /// The NPC the local player is currently looking at and is close enough to interact with.
@@ -86,7 +95,33 @@ fn interact_with_npc(inputs: InputChecker, looking_at: Res<LookingAtNpc>, mut ne
     nevw_interact.write(InteractWithNpcMessage { npc });
 }
 
+/// Tells the server when the player stops talking to an NPC (all its [`TalkingToNpc`] menus are
+/// closed).
+///
+/// Runs in [`PostUpdate`], since menus are despawned in [`First`] and opened during [`Update`]. This
+/// way, switching from one menu to another doesn't look like the conversation ended.
+fn send_stopped_talking(
+    q_talking: Query<&TalkingToNpc>,
+    mut talking_to: Local<Vec<Entity>>,
+    mut nevw_stop: NettyMessageWriter<StopInteractingWithNpcMessage>,
+) {
+    let now_talking_to = q_talking.iter().map(|t| t.0).fold(vec![], |mut npcs, npc| {
+        if !npcs.contains(&npc) {
+            npcs.push(npc);
+        }
+        npcs
+    });
+
+    for &npc in talking_to.iter().filter(|npc| !now_talking_to.contains(npc)) {
+        nevw_stop.write(StopInteractingWithNpcMessage { npc });
+    }
+
+    *talking_to = now_talking_to;
+}
+
 pub(super) fn register(app: &mut App) {
+    app.add_systems(PostUpdate, send_stopped_talking.run_if(in_state(GameState::Playing)));
+
     app.init_resource::<LookingAtNpc>().add_systems(
         Update,
         (

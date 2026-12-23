@@ -14,13 +14,18 @@ use cosmos_core::{
     structure::Structure,
 };
 
-use super::pathing::{FollowingPath, NpcPathingSet};
+use super::{
+    interact::InConversation,
+    pathing::{FollowingPath, NpcPathingSet},
+};
 
 /// The most spots that will be considered when picking where to wander to
 const MAX_WANDER_SPOTS: usize = 2_000;
 
 #[derive(Component, Debug, Reflect)]
 /// Makes a [`PersonNPC`] under a [`GravityWell`] walk to a random nearby spot every so often.
+///
+/// NPCs don't wander while they're [`InConversation`] with a player.
 pub struct Wander {
     /// The furthest (in blocks walked) a spot can be to be wandered to
     pub max_distance: f32,
@@ -40,7 +45,7 @@ impl Wander {
 fn wander(
     mut commands: Commands,
     time: Res<Time>,
-    mut q_wanderers: Query<(Entity, &mut Wander, &Transform, &ChildOf), (With<PersonNPC>, With<GravityWell>)>,
+    mut q_wanderers: Query<(Entity, &mut Wander, &Transform, &ChildOf), (With<PersonNPC>, With<GravityWell>, Without<InConversation>)>,
     q_structure: Query<&Structure>,
     blocks: Res<Registry<Block>>,
     colliders: Res<Registry<BlockCollider>>,
@@ -84,10 +89,20 @@ fn wander(
     }
 }
 
+/// Stop wandering when a player starts talking to this NPC
+fn stop_wandering_in_conversations(
+    mut commands: Commands,
+    q_talking: Query<Entity, (With<Wander>, With<FollowingPath>, Added<InConversation>)>,
+) {
+    for entity in q_talking.iter() {
+        commands.entity(entity).remove::<FollowingPath>();
+    }
+}
+
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         FixedUpdate,
-        wander
+        (stop_wandering_in_conversations, wander)
             .in_set(FixedUpdateSet::Main)
             .before(NpcPathingSet::FollowPaths)
             .run_if(in_state(GameState::Playing)),

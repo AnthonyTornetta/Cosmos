@@ -62,8 +62,40 @@ impl NettyMessage for InteractWithNpcMessage {
     }
 }
 
+#[derive(Message, Debug, Clone, Copy, Serialize, Deserialize)]
+/// Sent by the client when the player is done interacting with (talking to) an NPC, such as when
+/// they close its menus.
+pub struct StopInteractingWithNpcMessage {
+    /// The NPC that was being interacted with
+    pub npc: Entity,
+}
+
+impl IdentifiableMessage for StopInteractingWithNpcMessage {
+    fn unlocalized_name() -> &'static str {
+        "cosmos:stop_interacting_with_npc"
+    }
+}
+
+impl NettyMessage for StopInteractingWithNpcMessage {
+    fn event_receiver() -> MessageReceiver {
+        MessageReceiver::Server
+    }
+
+    #[cfg(feature = "client")]
+    fn needs_entity_conversion() -> bool {
+        true
+    }
+
+    #[cfg(feature = "client")]
+    fn convert_entities_client_to_server(self, mapping: &crate::netty::sync::mapping::NetworkMapping) -> Option<Self> {
+        mapping.server_from_client(&self.npc).map(|npc| Self { npc })
+    }
+}
+
 pub(super) fn register(app: &mut App) {
-    app.register_type::<NPC>().add_netty_message::<InteractWithNpcMessage>();
+    app.register_type::<NPC>()
+        .add_netty_message::<InteractWithNpcMessage>()
+        .add_netty_message::<StopInteractingWithNpcMessage>();
 
     sync_component::<NPC>(app);
     person::register(app);

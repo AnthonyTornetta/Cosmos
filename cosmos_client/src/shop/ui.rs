@@ -37,6 +37,7 @@ use cosmos_core::{
 };
 
 use crate::{
+    entities::npc::interact::TalkingToNpc,
     lang::Lang,
     ui::{
         OpenMenu, UiSystemSet,
@@ -74,6 +75,9 @@ const SELECTED_COLOR: Color = Color::srgba(0.478, 0.827, 0.863, 0.2);
 pub struct OpenShopUiMessage {
     /// The entity with the [`Shop`] component
     pub shop: Entity,
+    /// The NPC the player is trading with, if they opened this by talking to one. The player is
+    /// considered to still be talking to the NPC while this shop is open.
+    pub npc: Option<Entity>,
 }
 
 #[derive(Component, Debug)]
@@ -303,7 +307,12 @@ fn open_shop_ui(
     q_open_shops: Query<Entity, With<ShopUi>>,
 ) {
     // Only the most recent one matters
-    let Some(shop) = evr_open.read().map(|ev| ev.shop).chain(nevr_open.read().map(|ev| ev.shop)).last() else {
+    let Some((shop, npc)) = evr_open
+        .read()
+        .map(|ev| (ev.shop, ev.npc))
+        .chain(nevr_open.read().map(|ev| (ev.shop, None)))
+        .last()
+    else {
         return;
     };
 
@@ -311,7 +320,7 @@ fn open_shop_ui(
         commands.entity(ent).insert(NeedsDespawned);
     }
 
-    commands.spawn((
+    let mut ecmds = commands.spawn((
         Name::new("Shop UI"),
         ShopUi { shop },
         ShopMode::default(),
@@ -321,6 +330,10 @@ fn open_shop_ui(
         ShopQuantity::default(),
         ShopMaxQuantity::default(),
     ));
+
+    if let Some(npc) = npc {
+        ecmds.insert(TalkingToNpc(npc));
+    }
 }
 
 fn build_shop_ui(mut commands: Commands, q_added: Query<Entity, Added<ShopUi>>, font: Res<DefaultFont>) {

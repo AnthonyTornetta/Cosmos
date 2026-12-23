@@ -14,6 +14,7 @@ use cosmos_core::{
 };
 
 use crate::{
+    entities::npc::interact::TalkingToNpc,
     shop::OpenShopUiMessage,
     ui::{
         OpenMenu, UiSystemSet,
@@ -86,6 +87,7 @@ fn open_shop_npc_menu(
             npc: ev.npc,
             shop: ev.shop,
         },
+        TalkingToNpc(ev.npc),
         DialoguePage::default(),
     ));
 }
@@ -312,7 +314,7 @@ fn on_choose_option(
                 return;
             };
 
-            evw_open_shop.write(OpenShopUiMessage { shop });
+            evw_open_shop.write(OpenShopUiMessage { shop, npc: Some(menu.npc) });
             commands.entity(option.menu).insert(NeedsDespawned);
         }
         DialogueAction::ViewBounties => {
