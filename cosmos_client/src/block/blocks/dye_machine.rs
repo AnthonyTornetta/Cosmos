@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 use cosmos_core::{
     block::{
         blocks::COLOR_VALUES,
@@ -23,8 +23,14 @@ use crate::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
             window::GuiWindow,
         },
+        constants::PANEL_DIVIDER,
     },
 };
+
+/// Size of a color swatch button
+const SWATCH_SIZE: f32 = 36.0;
+const SWATCH_GAP: f32 = 8.0;
+const SWATCHES_PER_ROW: f32 = 9.0;
 
 #[derive(Component)]
 struct OpenDyeUi;
@@ -56,12 +62,13 @@ fn open_dye_ui(
             OpenDyeUi,
             OpenMenu::new(0),
             Name::new("Dye Machine Ui"),
-            BorderColor::all(Color::BLACK),
             GuiWindow {
                 title: "Dye Machine".into(),
                 body_styles: Node {
-                    flex_grow: 1.0,
                     flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(20.0),
+                    padding: UiRect::all(Val::Px(22.0)),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -70,70 +77,50 @@ fn open_dye_ui(
                 right: Val::Px(200.0),
                 left: Val::Auto,
                 top: Val::Px(100.0),
-                width: Val::Px(600.0),
-                height: Val::Px(300.0),
+                width: Val::Px(SWATCHES_PER_ROW * SWATCH_SIZE + (SWATCHES_PER_ROW - 1.0) * SWATCH_GAP + 22.0 * 2.0 + 4.0),
                 position_type: PositionType::Absolute,
-                border: UiRect::all(Val::Px(2.0)),
                 ..Default::default()
             },
         ))
         .with_children(|p| {
+            slot_entity = Some(p.spawn((CustomInventoryRender::slot_frame(), Name::new("Dye Slot"))).id());
+
             p.spawn((
-                BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
+                Name::new("Color Buttons"),
                 Node {
-                    flex_grow: 1.0,
-                    align_items: AlignItems::Center,
+                    width: Val::Percent(100.0),
+                    flex_wrap: FlexWrap::Wrap,
                     justify_content: JustifyContent::Center,
-                    flex_direction: FlexDirection::Column,
+                    column_gap: Val::Px(SWATCH_GAP),
+                    row_gap: Val::Px(SWATCH_GAP),
                     ..Default::default()
                 },
             ))
             .with_children(|p| {
-                slot_entity = Some(
+                for c in COLOR_VALUES {
+                    let color = Color::from(c);
                     p.spawn((
+                        BtnColor(c, ev.0),
                         Node {
-                            width: Val::Px(64.0),
-                            height: Val::Px(64.0),
+                            width: Val::Px(SWATCH_SIZE),
+                            height: Val::Px(SWATCH_SIZE),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
                             ..Default::default()
                         },
-                        BackgroundColor(css::GRAY.into()),
-                        Name::new("Inventory Slot"),
+                        BorderColor::all(PANEL_DIVIDER),
+                        CosmosButton {
+                            button_styles: Some(ButtonStyles {
+                                background_color: color,
+                                hover_background_color: color.lighter(0.1),
+                                press_background_color: color.darker(0.1),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
                     ))
-                    .id(),
-                );
-
-                p.spawn((
-                    Name::new("Color Buttons"),
-                    Node {
-                        margin: UiRect::top(Val::Px(32.0)),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::SpaceBetween,
-                        flex_direction: FlexDirection::Row,
-                        ..Default::default()
-                    },
-                ))
-                .with_children(|p| {
-                    for c in COLOR_VALUES {
-                        p.spawn((
-                            BtnColor(c, ev.0),
-                            Node {
-                                width: Val::Px(32.0),
-                                height: Val::Px(32.0),
-                                ..Default::default()
-                            },
-                            CosmosButton {
-                                button_styles: Some(ButtonStyles {
-                                    background_color: c.into(),
-                                    hover_background_color: c.into(),
-                                    press_background_color: c.into(),
-                                    ..Default::default()
-                                }),
-                                ..Default::default()
-                            },
-                        ))
-                        .observe(click_color_btn);
-                    }
-                });
+                    .observe(click_color_btn);
+                }
             });
         });
 

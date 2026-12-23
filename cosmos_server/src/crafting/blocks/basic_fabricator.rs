@@ -9,10 +9,7 @@ use cosmos_core::{
     },
     crafting::{
         blocks::basic_fabricator::{CraftBasicFabricatorRecipeMessage, OpenBasicFabricatorMessage},
-        recipes::{
-            RecipeItem,
-            basic_fabricator::{BasicFabricatorCraftResultMessage, BasicFabricatorRecipe, BasicFabricatorRecipes},
-        },
+        recipes::basic_fabricator::{BasicFabricatorCraftResultMessage, BasicFabricatorRecipe, BasicFabricatorRecipes},
     },
     entities::player::Player,
     events::cancellable::Cancellable,
@@ -114,43 +111,9 @@ fn monitor_craft_event(
 
         let item = items.from_numeric_id(ev.recipe.output.item);
 
-        let mut leftover = ev.quantity;
-        let mut last_leftover = 0;
-        let mut total_qty_crafted = 0;
+        let (total_qty_crafted, leftover) =
+            super::craft_from_inventory(&ev.recipe, ev.quantity, &mut player_inv, &items, &mut commands, &needs_data);
 
-        while leftover != 0 && last_leftover != leftover {
-            last_leftover = leftover;
-            let quantity = leftover;
-            let max_can_be_inserted = player_inv.max_quantity_can_be_inserted(item);
-            // leftover = quantity.saturating_sub(max_can_be_inserted);
-
-            let this_qty_crafted = quantity.min(max_can_be_inserted);
-            // Enures always a whole amount is crafted
-            let this_qty_crafted = (this_qty_crafted / ev.recipe.output.quantity as u32) * ev.recipe.output.quantity as u32;
-            let input_multiplier = this_qty_crafted / ev.recipe.output.quantity as u32;
-
-            leftover = quantity - this_qty_crafted;
-
-            total_qty_crafted += this_qty_crafted;
-
-            if this_qty_crafted == 0 {
-                break;
-            }
-
-            for input in ev.recipe.inputs.iter() {
-                let RecipeItem::Item(item) = input.item;
-                let item = items.from_numeric_id(item);
-                let (leftover, _) =
-                    player_inv.take_and_remove_item(item, input.quantity as usize * input_multiplier as usize, &mut commands);
-                assert_eq!(leftover, 0, "Invalid crafting occurred! Input Leftover ({leftover}) != 0");
-            }
-
-            let (this_leftover, _) = player_inv.insert_item(item, this_qty_crafted as u16, &mut commands, &needs_data);
-            assert_eq!(
-                this_leftover, 0,
-                "Invalid crafting occured! Unable to insert all products! ({leftover} leftover)"
-            );
-        }
         evw_craft.write(BasicFabricatorCraftMessage {
             crafter: player_ent,
             block: ev.block,
@@ -168,10 +131,6 @@ fn monitor_craft_event(
                 leftover,
             },
             player.client_id(),
-        );
-        assert_eq!(
-            leftover, 0,
-            "Invalid crafting occured! Unable to insert all products! ({leftover} leftover)"
         );
     }
 }

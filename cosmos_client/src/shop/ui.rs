@@ -50,10 +50,11 @@ use crate::{
             text_input::{InputType, PlaceholderText, TextInput},
         },
         constants::{
-            CREDITS_COLOR, CROSS, NEGATIVE_COLOR, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT,
-            PANEL_SELECTED, PANEL_TEXT, POSITIVE_COLOR,
+            CREDITS_COLOR, CROSS, DISABLED_BUTTON_COLOR, NEGATIVE_COLOR, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT,
+            PANEL_ROW, PANEL_ROW_HOVER, PANEL_SELECTED, PANEL_TEXT, POSITIVE_COLOR,
         },
         font::DefaultFont,
+        format::{format_credits, format_number},
         item_renderer::{NoHoverTooltip, RenderItem},
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue, add_reactable_type},
     },
@@ -63,9 +64,6 @@ const BUY_COLOR: Color = Color::srgb(0.18, 0.55, 0.35);
 const BUY_HOVER_COLOR: Color = Color::srgb(0.22, 0.65, 0.42);
 const SELL_COLOR: Color = Color::srgb(0.72, 0.48, 0.14);
 const SELL_HOVER_COLOR: Color = Color::srgb(0.84, 0.57, 0.19);
-const DISABLED_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
-const ROW_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.03);
-const ROW_HOVER_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.09);
 
 #[derive(Message, Debug, Clone, Copy)]
 /// Opens the shop menu, closing any shop menu that is already open.
@@ -257,23 +255,6 @@ fn find_mode_entry(shop: &Shop, mode: ShopMode, item_id: u16) -> Option<ModeEntr
         .iter()
         .filter_map(|e| mode_entry(e, mode))
         .find(|e| e.item_id == item_id)
-}
-
-/// Formats a number with thousands separators (1234567 -> "1,234,567")
-fn format_number(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i != 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn format_credits(n: u64) -> String {
-    format!("${}", format_number(n))
 }
 
 fn count_owned(inventory: &Inventory, item_id: u16) -> u32 {
@@ -813,7 +794,7 @@ fn build_details(p: &mut ChildSpawnerCommands, ui: Entity, font: &DefaultFont) {
         Name::new("Confirm Button"),
         ConfirmButton(ui),
         CosmosButton::default(),
-        BackgroundColor(DISABLED_COLOR),
+        BackgroundColor(DISABLED_BUTTON_COLOR),
         Node {
             height: Val::Px(56.0),
             margin: UiRect::top(Val::Px(6.0)),
@@ -1086,7 +1067,7 @@ fn rebuild_item_list(
                         item_id: entry.item_id,
                     },
                     CosmosButton::default(),
-                    BackgroundColor(ROW_COLOR),
+                    BackgroundColor(PANEL_ROW),
                     BorderColor::all(Color::NONE),
                     Node {
                         padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
@@ -1174,9 +1155,9 @@ fn style_interactive_elements(
         let (bg_color, border_color) = if is_selected {
             (PANEL_SELECTED, PANEL_ACCENT)
         } else if hovered(interaction) {
-            (ROW_HOVER_COLOR, Color::NONE)
+            (PANEL_ROW_HOVER, Color::NONE)
         } else {
-            (ROW_COLOR, Color::NONE)
+            (PANEL_ROW, Color::NONE)
         };
 
         bg.set_if_neq(BackgroundColor(bg_color));
@@ -1191,7 +1172,7 @@ fn style_interactive_elements(
         let (bg_color, border_color) = if mode == tab.mode {
             (PANEL_SELECTED, PANEL_ACCENT)
         } else if hovered(interaction) {
-            (ROW_HOVER_COLOR, Color::NONE)
+            (PANEL_ROW_HOVER, Color::NONE)
         } else {
             (Color::NONE, Color::NONE)
         };
@@ -1206,7 +1187,7 @@ fn style_interactive_elements(
         };
 
         let color = match (disabled, mode, hovered(interaction)) {
-            (true, _, _) => DISABLED_COLOR,
+            (true, _, _) => DISABLED_BUTTON_COLOR,
             (false, ShopMode::Buy, false) => BUY_COLOR,
             (false, ShopMode::Buy, true) => BUY_HOVER_COLOR,
             (false, ShopMode::Sell, false) => SELL_COLOR,
@@ -1444,17 +1425,4 @@ pub(super) fn register(app: &mut App) {
             .in_set(ShopLogicSet::ShopLogic)
             .chain(),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_number;
-
-    #[test]
-    fn formats_numbers_with_separators() {
-        assert_eq!(format_number(0), "0");
-        assert_eq!(format_number(999), "999");
-        assert_eq!(format_number(1_000), "1,000");
-        assert_eq!(format_number(1_234_567), "1,234,567");
-    }
 }

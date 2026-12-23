@@ -7,7 +7,7 @@ use cosmos_core::{
     },
     crafting::{
         blocks::advanced_fabricator::{CraftAdvancedFabricatorRecipeMessage, OpenAdvancedFabricatorMessage},
-        recipes::{RecipeItem, advanced_fabricator::AdvancedFabricatorRecipes},
+        recipes::advanced_fabricator::{AdvancedFabricatorCraftResultMessage, AdvancedFabricatorRecipes},
     },
     entities::player::Player,
     events::cancellable::Cancellable,
@@ -50,16 +50,14 @@ fn monitor_advanced_fabricator_interactions(
 fn monitor_craft_event(
     mut nevr_craft_event: MessageReader<NettyMessageReceived<CraftAdvancedFabricatorRecipeMessage>>,
     q_structure: Query<&Structure>,
-    // Separate queries to please borrow checker
-    mut q_player_inventory: Query<&mut Inventory, With<Player>>,
-    mut q_not_player_inventory: Query<&mut Inventory, Without<Player>>,
+    mut q_player_inventory: Query<(&mut Inventory, &Player)>,
     lobby: Res<ServerLobby>,
     blocks: Res<Registry<Block>>,
     mut commands: Commands,
-    mut block_data_commands: Commands,
     recipes: Res<AdvancedFabricatorRecipes>,
     needs_data: Res<ItemShouldHaveData>,
     items: Res<Registry<Item>>,
+    mut nevw_craft: NettyMessageWriter<AdvancedFabricatorCraftResultMessage>,
 ) {
     for ev in nevr_craft_event.read() {
         let Some(player_ent) = lobby.player_from_id(ev.client_id) else {
@@ -72,7 +70,7 @@ fn monitor_craft_event(
             continue;
         }
 
-        let Ok(mut player_inv) = q_player_inventory.get_mut(player_ent) else {
+        let Ok((mut player_inv, player)) = q_player_inventory.get_mut(player_ent) else {
             error!("Player {player_ent:?} missing inventory component");
             continue;
         };
@@ -87,44 +85,24 @@ fn monitor_craft_event(
             continue;
         }
 
-        let Some(mut fab_inv) = structure.query_block_data_mut(ev.block.coords(), &mut q_not_player_inventory, &mut block_data_commands)
-        else {
-            error!("Fabricator @ {:?} missing inventory block data!", ev.block);
-            continue;
-        };
-
-        let max_qty = ev.recipe.max_can_create(fab_inv.iter().flatten());
+        let max_qty = ev.recipe.max_can_create(player_inv.iter().flatten());
         if ev.quantity > max_qty {
             warn!("Invalid quantity requested.");
             continue;
         }
 
-        let item = items.from_numeric_id(ev.recipe.output.item);
+        let (quantity, leftover) =
+            super::craft_from_inventory(&ev.recipe, ev.quantity, &mut player_inv, &items, &mut commands, &needs_data);
 
-        let max_can_be_inserted = player_inv.max_quantity_can_be_inserted(item);
-        let leftover = ev.quantity.saturating_sub(max_can_be_inserted);
-
-        let qty_crafted = ev.quantity - leftover;
-        // Enures always a whole amount is crafted
-        let qty_crafted = (qty_crafted / ev.recipe.output.quantity as u32) * ev.recipe.output.quantity as u32;
-        let input_multiplier = qty_crafted / ev.recipe.output.quantity as u32;
-
-        if qty_crafted == 0 {
-            warn!("Player {player_ent:?} requested to craft 0 of item. Recipe: {:?}", ev.recipe);
-            continue;
-        }
-
-        for input in ev.recipe.inputs.iter() {
-            let RecipeItem::Item(item) = input.item;
-            let item = items.from_numeric_id(item);
-            let (leftover, _) = fab_inv.take_and_remove_item(item, input.quantity as usize * input_multiplier as usize, &mut commands);
-            assert_eq!(leftover, 0, "Invalid crafting occurred! Input Leftover ({leftover}) != 0");
-        }
-
-        let (leftover, _) = player_inv.insert_item(item, qty_crafted as u16, &mut commands, &needs_data);
-        assert_eq!(
-            leftover, 0,
-            "Invalid crafting occured! Unable to insert all products! ({leftover} leftover)"
+        nevw_craft.write(
+            AdvancedFabricatorCraftResultMessage {
+                quantity,
+                item_crafted: ev.recipe.output.item,
+                recipe: ev.recipe.clone(),
+                block: ev.block,
+                leftover,
+            },
+            player.client_id(),
         );
     }
 }

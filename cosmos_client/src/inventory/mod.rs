@@ -143,7 +143,25 @@ impl CustomInventoryRender {
     pub fn new(slots: Vec<(usize, Entity)>) -> Self {
         Self { slots }
     }
+
+    /// An outlined node to use as a `slot_entity`, so the slot stands out in a block's menu.
+    pub fn slot_frame() -> impl Bundle {
+        (
+            BorderColor::all(PANEL_ACCENT.with_alpha(0.6)),
+            Node {
+                width: Val::Px(INVENTORY_SLOTS_DIMS + SLOT_FRAME_BORDER * 2.0),
+                height: Val::Px(INVENTORY_SLOTS_DIMS + SLOT_FRAME_BORDER * 2.0),
+                flex_shrink: 0.0,
+                border: UiRect::all(Val::Px(SLOT_FRAME_BORDER)),
+                border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS + SLOT_FRAME_BORDER)),
+                ..Default::default()
+            },
+        )
+    }
 }
+
+/// Thickness of the outline from [`CustomInventoryRender::slot_frame`]
+const SLOT_FRAME_BORDER: f32 = 2.0;
 
 #[derive(Component, Debug, Clone)]
 /// Add this to an inventory you want displayed, and remove this component when you want to hide the inventory

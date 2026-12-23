@@ -43,3 +43,10 @@ pub const PANEL_RADIUS: f32 = 16.0;
 pub const SECTION_RADIUS: f32 = 12.0;
 /// Corner radius of a control (button, input, tab)
 pub const CONTROL_RADIUS: f32 = 8.0;
+
+/// Background of a row in a list on a panel
+pub const PANEL_ROW: Color = Color::srgba(1.0, 1.0, 1.0, 0.03);
+/// [`PANEL_ROW`] when hovered
+pub const PANEL_ROW_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.09);
+/// Background of a filled button that can't currently be pressed
+pub const DISABLED_BUTTON_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);

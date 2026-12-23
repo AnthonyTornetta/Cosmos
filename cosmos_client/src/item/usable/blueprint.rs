@@ -1,7 +1,6 @@
 use std::fs;
 
 use bevy::{
-    color::palettes::css,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task},
 };
@@ -32,12 +31,61 @@ use crate::{
     ui::{
         OpenMenu,
         components::{
-            button::{ButtonEvent, CosmosButton},
+            button::{ButtonEvent, ButtonStyles, CosmosButton},
             window::GuiWindow,
         },
+        constants::{CONTROL_RADIUS, PANEL_MUTED_TEXT, PANEL_TEXT},
         font::DefaultFont,
     },
 };
+
+fn text_font(font: &DefaultFont, size: f32) -> TextFont {
+    TextFont {
+        font: font.get().into(),
+        font_size: FontSize::Px(size),
+        ..Default::default()
+    }
+}
+
+fn blueprint_window() -> (Name, GuiWindow, Node, OpenMenu) {
+    (
+        Name::new("Blueprint Window"),
+        GuiWindow {
+            title: "Blueprint".into(),
+            body_styles: Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(14.0),
+                padding: UiRect::all(Val::Px(22.0)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Node {
+            margin: UiRect::all(Val::Auto),
+            position_type: PositionType::Absolute,
+            width: Val::Px(420.0),
+            ..Default::default()
+        },
+        OpenMenu::new(0),
+    )
+}
+
+fn blueprint_button(font: &DefaultFont, text: &str, styles: ButtonStyles) -> (CosmosButton, Node) {
+    (
+        CosmosButton {
+            text: Some((text.into(), text_font(font, 20.0), TextColor(PANEL_TEXT))),
+            button_styles: Some(styles),
+            ..Default::default()
+        },
+        Node {
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            height: Val::Px(48.0),
+            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+            ..Default::default()
+        },
+    )
+}
 
 #[derive(Component)]
 struct OpenedBp(BlueprintItemData);
@@ -77,202 +125,50 @@ fn on_use_blueprint(
                 continue;
             }
 
-            commands
-                .spawn((
-                    Name::new("Blueprint Window"),
-                    GuiWindow {
-                        title: "Blueprint".into(),
-                        body_styles: Node {
-                            flex_grow: 1.0,
-                            flex_direction: FlexDirection::Column,
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    },
-                    Node {
-                        margin: UiRect::all(Val::Auto),
-                        position_type: PositionType::Absolute,
-                        width: Val::Px(400.0),
-                        height: Val::Px(400.0),
-                        border: UiRect::all(Val::Px(2.0)),
-                        ..Default::default()
-                    },
-                    OpenMenu::new(0),
-                ))
-                .with_children(|p| {
-                    p.spawn((
-                        Text::new("Right click a ship or station core to create a blueprint of it."),
-                        TextFont {
-                            font: font.get().into(),
-                            font_size: FontSize::Px(24.0),
-                            ..Default::default()
-                        },
-                    ));
-
-                    p.spawn(Node {
-                        flex_grow: 1.0,
-                        ..Default::default()
-                    });
-
-                    p.spawn((
-                        CosmosButton {
-                            text: Some((
-                                "Load".into(),
-                                TextFont {
-                                    font: font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                                Default::default(),
-                            )),
-                            ..Default::default()
-                        },
-                        Node {
-                            padding: UiRect::all(Val::Px(8.0)),
-                            width: Val::Percent(100.0),
-                            ..Default::default()
-                        },
-                        BackgroundColor(css::LIGHT_GREY.into()),
-                    ))
-                    .observe(on_load);
-                });
-            break;
-        };
-
-        commands
-            .spawn((
-                Name::new("Blueprint Window"),
-                GuiWindow {
-                    title: "Blueprint".into(),
-                    body_styles: Node {
-                        flex_grow: 1.0,
-                        flex_direction: FlexDirection::Column,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                Node {
-                    margin: UiRect::all(Val::Auto),
-                    position_type: PositionType::Absolute,
-                    width: Val::Px(400.0),
-                    height: Val::Px(400.0),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..Default::default()
-                },
-                OpenMenu::new(0),
-            ))
-            .with_children(|p| {
-                p.spawn(Node {
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..Default::default()
-                })
-                .with_children(|p| {
-                    p.spawn((
-                        CosmosButton {
-                            text: Some((
-                                "Clear".into(),
-                                TextFont {
-                                    font: font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                                Default::default(),
-                            )),
-                            ..Default::default()
-                        },
-                        Node {
-                            width: Val::Percent(40.0),
-                            height: Val::Px(64.0),
-                            ..Default::default()
-                        },
-                        BackgroundColor(css::RED.into()),
-                    ))
-                    .observe(on_clear);
-
-                    p.spawn((
-                        CosmosButton {
-                            text: Some((
-                                "Copy".into(),
-                                TextFont {
-                                    font: font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                                Default::default(),
-                            )),
-                            ..Default::default()
-                        },
-                        Node {
-                            width: Val::Percent(40.0),
-                            height: Val::Px(64.0),
-                            ..Default::default()
-                        },
-                        BackgroundColor(css::GREEN.into()),
-                    ))
-                    .observe(on_copy);
-                });
-
+            commands.spawn(blueprint_window()).with_children(|p| {
                 p.spawn((
-                    Text::new(data.name.clone()),
-                    TextFont {
-                        font: font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..default()
-                    },
+                    Text::new("Right click a ship or station core to create a blueprint of it."),
+                    text_font(&font, 20.0),
+                    TextColor(PANEL_MUTED_TEXT),
                 ));
 
                 p.spawn(Node {
-                    flex_grow: 1.0,
+                    margin: UiRect::top(Val::Px(8.0)),
                     ..Default::default()
+                })
+                .with_children(|p| {
+                    p.spawn(blueprint_button(&font, "Load from file", ButtonStyles::subtle()))
+                        .observe(on_load);
                 });
-
-                if creative {
-                    p.spawn((
-                        CosmosButton {
-                            text: Some((
-                                "Load".into(),
-                                TextFont {
-                                    font: font.get().into(),
-                                    font_size: FontSize::Px(24.0),
-                                    ..Default::default()
-                                },
-                                Default::default(),
-                            )),
-                            ..Default::default()
-                        },
-                        Node {
-                            width: Val::Percent(100.0),
-                            margin: UiRect::bottom(Val::Px(30.0)),
-                            ..Default::default()
-                        },
-                        BackgroundColor(css::GREEN.into()),
-                    ))
-                    .observe(load_clicked);
-                }
-
-                p.spawn((
-                    OpenedBp(data.clone()),
-                    CosmosButton {
-                        text: Some((
-                            "Download".into(),
-                            TextFont {
-                                font: font.get().into(),
-                                font_size: FontSize::Px(24.0),
-                                ..Default::default()
-                            },
-                            Default::default(),
-                        )),
-                        ..Default::default()
-                    },
-                    Node {
-                        padding: UiRect::all(Val::Px(8.0)),
-                        width: Val::Percent(100.0),
-                        ..Default::default()
-                    },
-                    BackgroundColor(css::LIGHT_GREY.into()),
-                ))
-                .observe(on_export);
             });
+            break;
+        };
+
+        commands.spawn(blueprint_window()).with_children(|p| {
+            p.spawn((Text::new(data.name.clone()), text_font(&font, 26.0), TextColor(PANEL_TEXT)));
+
+            p.spawn(Node {
+                column_gap: Val::Px(10.0),
+                margin: UiRect::top(Val::Px(8.0)),
+                ..Default::default()
+            })
+            .with_children(|p| {
+                p.spawn(blueprint_button(&font, "Copy", ButtonStyles::subtle())).observe(on_copy);
+                p.spawn((OpenedBp(data.clone()), blueprint_button(&font, "Download", ButtonStyles::subtle())))
+                    .observe(on_export);
+            });
+
+            if creative {
+                p.spawn(Node::default()).with_children(|p| {
+                    p.spawn(blueprint_button(&font, "Load", ButtonStyles::primary()))
+                        .observe(load_clicked);
+                });
+            }
+
+            p.spawn(Node::default()).with_children(|p| {
+                p.spawn(blueprint_button(&font, "Clear", ButtonStyles::danger())).observe(on_clear);
+            });
+        });
         break;
     }
 }

@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 use cosmos_core::{
     block::multiblock::reactor::{
         ClientRequestChangeReactorStatus, OpenReactorMessage, Reactor, ReactorActive, ReactorFuel, ReactorFuelConsumption,
@@ -24,7 +24,9 @@ use crate::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
             window::GuiWindow,
         },
+        constants::{PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_TEXT, POSITIVE_COLOR, SECTION_RADIUS},
         font::DefaultFont,
+        format::format_number,
     },
 };
 
@@ -33,6 +35,19 @@ struct ActiveText(StructureBlock);
 
 #[derive(Component)]
 struct ReactorBlockReference(StructureBlock);
+
+fn status_color(active: bool) -> Color {
+    if active { POSITIVE_COLOR } else { PANEL_MUTED_TEXT }
+}
+
+fn toggle_label(active: bool) -> &'static str {
+    if active { "Deactivate" } else { "Activate" }
+}
+
+/// Turning the reactor on is the main action, so it stands out. Turning it off doesn't.
+fn toggle_styles(active: bool) -> ButtonStyles {
+    if active { ButtonStyles::subtle() } else { ButtonStyles::primary() }
+}
 
 #[derive(Component)]
 pub struct ReactorPowerGenStats;
@@ -72,16 +87,21 @@ fn create_ui(
             ..Default::default()
         };
 
+        let label_font = TextFont {
+            font_size: FontSize::Px(14.0),
+            ..font.clone()
+        };
+
         commands
             .spawn((
                 Name::new("Reactor UI"),
                 OpenMenu::new(0),
-                BorderColor::all(Color::BLACK),
                 GuiWindow {
                     title: "Reactor".into(),
                     body_styles: Node {
-                        flex_grow: 1.0,
                         flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(16.0),
+                        padding: UiRect::all(Val::Px(22.0)),
                         ..Default::default()
                     },
                     ..Default::default()
@@ -90,102 +110,113 @@ fn create_ui(
                     right: Val::Px(200.0),
                     left: Val::Auto,
                     top: Val::Px(100.0),
-                    width: Val::Px(350.0),
-                    height: Val::Px(500.0),
+                    width: Val::Px(380.0),
                     position_type: PositionType::Absolute,
-                    border: UiRect::all(Val::Px(2.0)),
                     ..Default::default()
                 },
             ))
             .with_children(|p| {
+                // Status
                 p.spawn((
-                    BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
+                    Name::new("Status"),
+                    BackgroundColor(PANEL_INSET_BACKGROUND),
                     Node {
-                        flex_grow: 1.0,
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
                         flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        padding: UiRect::all(Val::Px(18.0)),
+                        border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                         ..Default::default()
                     },
                 ))
                 .with_children(|p| {
                     p.spawn((
                         ActiveText(ev.0),
-                        font.clone(),
-                        Node {
-                            margin: UiRect::bottom(Val::Px(50.0)),
-                            ..Default::default()
-                        },
+                        label_font.clone(),
+                        TextColor(status_color(active)),
                         Text::new(if active { "ACTIVE" } else { "IDLE" }),
                     ));
-
-                    fuel_slot_ent = Some(
-                        p.spawn((
-                            Node {
-                                width: Val::Px(64.0),
-                                height: Val::Px(64.0),
-                                ..Default::default()
-                            },
-                            Name::new("Fuel Slot"),
-                        ))
-                        .id(),
-                    );
-
-                    p.spawn((
-                        Node {
-                            width: Val::Percent(90.0),
-                            height: Val::Px(10.0),
-                            margin: UiRect::vertical(Val::Px(50.0)),
-                            ..Default::default()
-                        },
-                        BackgroundColor(css::GRAY.into()),
-                    ))
-                    .with_children(|p| {
-                        p.spawn((
-                            ReactorFuelStatusBar,
-                            ReactorBlockReference(ev.0),
-                            Node {
-                                width: Val::Percent(0.0),
-                                height: Val::Percent(100.0),
-                                ..Default::default()
-                            },
-                            BackgroundColor(css::LIME.into()),
-                        ));
-                    });
-
-                    p.spawn((
-                        ReactorBlockReference(ev.0),
-                        ToggleReactorBtn,
-                        CosmosButton {
-                            text: Some((
-                                if active { "DEACTIVATE" } else { "ACTIVATE" }.into(),
-                                font.clone(),
-                                Default::default(),
-                            )),
-                            button_styles: Some(ButtonStyles {
-                                background_color: css::GREY.into(),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                        Node {
-                            padding: UiRect::new(Val::Px(8.0), Val::Px(4.0), Val::Px(8.0), Val::Px(4.0)),
-                            ..Default::default()
-                        },
-                    ))
-                    .observe(on_click_toggle);
 
                     p.spawn((
                         ReactorPowerGenStats,
                         ReactorBlockReference(ev.0),
-                        Node {
-                            margin: UiRect::top(Val::Px(40.0)),
-                            ..Default::default()
-                        },
                         Text::new(""),
-                        font.clone(),
+                        TextFont {
+                            font_size: FontSize::Px(34.0),
+                            ..font.clone()
+                        },
+                        TextColor(PANEL_TEXT),
                     ));
                 });
+
+                // Fuel
+                p.spawn((
+                    Name::new("Fuel"),
+                    Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(14.0),
+                        ..Default::default()
+                    },
+                ))
+                .with_children(|p| {
+                    fuel_slot_ent = Some(p.spawn((CustomInventoryRender::slot_frame(), Name::new("Fuel Slot"))).id());
+
+                    p.spawn(Node {
+                        flex_grow: 1.0,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        ..Default::default()
+                    })
+                    .with_children(|p| {
+                        p.spawn((Text::new("FUEL"), label_font.clone(), TextColor(PANEL_MUTED_TEXT)));
+
+                        p.spawn((
+                            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.4)),
+                            Node {
+                                width: Val::Percent(100.0),
+                                height: Val::Px(8.0),
+                                border_radius: BorderRadius::MAX,
+                                ..Default::default()
+                            },
+                        ))
+                        .with_children(|p| {
+                            p.spawn((
+                                ReactorFuelStatusBar,
+                                ReactorBlockReference(ev.0),
+                                Node {
+                                    width: Val::Percent(0.0),
+                                    height: Val::Percent(100.0),
+                                    border_radius: BorderRadius::MAX,
+                                    ..Default::default()
+                                },
+                                BackgroundColor(POSITIVE_COLOR),
+                            ));
+                        });
+                    });
+                });
+
+                p.spawn((
+                    ReactorBlockReference(ev.0),
+                    ToggleReactorBtn,
+                    CosmosButton {
+                        text: Some((
+                            toggle_label(active).into(),
+                            TextFont {
+                                font_size: FontSize::Px(21.0),
+                                ..font.clone()
+                            },
+                            TextColor(PANEL_TEXT),
+                        )),
+                        button_styles: Some(toggle_styles(active)),
+                        ..Default::default()
+                    },
+                    Node {
+                        height: Val::Px(52.0),
+                        margin: UiRect::top(Val::Px(4.0)),
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        ..Default::default()
+                    },
+                ))
+                .observe(on_click_toggle);
             });
 
         commands
@@ -233,26 +264,27 @@ struct ReactorFuelStatusBar;
 fn maintain_active_text(
     q_active: Query<(), With<ReactorActive>>,
     q_structure: Query<&Structure>,
-    mut q_active_text: Query<(&mut Text, &ActiveText)>,
+    mut q_active_text: Query<(&mut Text, &mut TextColor, &ActiveText)>,
     mut q_btn: Query<&mut CosmosButton, With<ToggleReactorBtn>>,
 ) {
-    for (mut txt, active_text) in q_active_text.iter_mut() {
+    for (mut txt, mut color, active_text) in q_active_text.iter_mut() {
         let Ok(s) = q_structure.get(active_text.0.structure()) else {
             continue;
         };
 
-        if s.query_block_data(active_text.0.coords(), &q_active).is_some() {
-            if txt.0 != "ACTIVE" {
-                txt.0 = "ACTIVE".into();
-                if let Ok(mut btn) = q_btn.single_mut() {
-                    btn.text.as_mut().expect("No text?").0 = "DEACTIVATE".into();
-                }
-            }
-        } else if txt.0 != "IDLE" {
-            txt.0 = "IDLE".into();
-            if let Ok(mut btn) = q_btn.single_mut() {
-                btn.text.as_mut().expect("No text?").0 = "ACTIVATE".into();
-            }
+        let active = s.query_block_data(active_text.0.coords(), &q_active).is_some();
+        let status = if active { "ACTIVE" } else { "IDLE" };
+
+        if txt.0 == status {
+            continue;
+        }
+
+        txt.0 = status.into();
+        color.0 = status_color(active);
+
+        if let Ok(mut btn) = q_btn.single_mut() {
+            btn.text.as_mut().expect("No text?").0 = toggle_label(active).into();
+            btn.button_styles = Some(toggle_styles(active));
         }
     }
 }
@@ -290,7 +322,7 @@ fn update_generation_stats(
         };
 
         let Some((reactor, fuel_cons)) = structure.query_block_data(reactor_ref.0.coords(), &q_fuel_consumption) else {
-            let text = "Generating 0 kW";
+            let text = "0 kW";
             if txt.0 != text {
                 txt.0 = text.into();
             }
@@ -298,7 +330,7 @@ fn update_generation_stats(
         };
 
         let fuel = fuels.from_numeric_id(fuel_cons.fuel_id);
-        let text = format!("Generating {} kW", fuel.multiplier * reactor.power_per_second());
+        let text = format!("{} kW", format_number((fuel.multiplier * reactor.power_per_second()).round() as u64));
         if txt.0 != text {
             txt.0 = text;
         }
