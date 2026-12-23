@@ -5,4 +5,8 @@
 
 use bevy::app::App;
 
-pub(super) fn register(_app: &mut App) {}
+pub mod derelict_ship;
+
+pub(super) fn register(app: &mut App) {
+    derelict_ship::register(app);
+}
