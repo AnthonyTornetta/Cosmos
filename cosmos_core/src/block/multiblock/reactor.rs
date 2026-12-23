@@ -208,7 +208,12 @@ impl Registry<ReactorPowerGenerationBlock> {
 
 #[derive(Message, Debug, Serialize, Deserialize, Clone)]
 /// Send this to the player to cause them to open a reactor
-pub struct OpenReactorMessage(pub StructureBlock);
+pub struct OpenReactorMessage {
+    /// The reactor's controller block
+    pub block: StructureBlock,
+    /// Why this reactor can't be formed, if it can't be
+    pub invalid_reason: Option<String>,
+}
 
 impl IdentifiableMessage for OpenReactorMessage {
     fn unlocalized_name() -> &'static str {
@@ -230,7 +235,8 @@ impl NettyMessage for OpenReactorMessage {
     fn convert_entities_server_to_client(self, netty: &crate::netty::sync::mapping::NetworkMapping) -> Option<Self> {
         use crate::netty::sync::mapping::Mappable;
 
-        self.0.map_to_client(netty).ok().map(Self)
+        let block = self.block.map_to_client(netty).ok()?;
+        Some(Self { block, ..self })
     }
 }
 

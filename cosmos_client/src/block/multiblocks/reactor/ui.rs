@@ -24,7 +24,7 @@ use crate::{
             button::{ButtonEvent, ButtonStyles, CosmosButton},
             window::GuiWindow,
         },
-        constants::{PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_TEXT, POSITIVE_COLOR, SECTION_RADIUS},
+        constants::{NEGATIVE_COLOR, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_TEXT, POSITIVE_COLOR, SECTION_RADIUS},
         font::DefaultFont,
         format::format_number,
     },
@@ -61,11 +61,12 @@ fn create_ui(
     font: Res<DefaultFont>,
 ) {
     for ev in evr_open_reactor.read() {
-        let Ok(structure) = q_structure.get(ev.0.structure()) else {
+        let block = ev.block;
+        let Ok(structure) = q_structure.get(block.structure()) else {
             error!("No structure!");
             continue;
         };
-        let Some(bd_ent) = structure.block_data(ev.0.coords()) else {
+        let Some(bd_ent) = structure.block_data(block.coords()) else {
             error!("No block data ent!");
             continue;
         };
@@ -77,7 +78,7 @@ fn create_ui(
 
         commands.entity(lp).insert(InventoryNeedsDisplayed::Normal(InventorySide::Left));
 
-        let active = structure.query_block_data(ev.0.coords(), &q_reactor_active).is_some();
+        let active = structure.query_block_data(block.coords(), &q_reactor_active).is_some();
 
         let mut fuel_slot_ent = None;
 
@@ -129,8 +130,22 @@ fn create_ui(
                     },
                 ))
                 .with_children(|p| {
+                    if let Some(reason) = &ev.invalid_reason {
+                        p.spawn((label_font.clone(), TextColor(NEGATIVE_COLOR), Text::new("INVALID")));
+
+                        p.spawn((
+                            Text::new(reason),
+                            TextFont {
+                                font_size: FontSize::Px(19.0),
+                                ..font.clone()
+                            },
+                            TextColor(PANEL_TEXT),
+                        ));
+                        return;
+                    }
+
                     p.spawn((
-                        ActiveText(ev.0),
+                        ActiveText(block),
                         label_font.clone(),
                         TextColor(status_color(active)),
                         Text::new(if active { "ACTIVE" } else { "IDLE" }),
@@ -138,7 +153,7 @@ fn create_ui(
 
                     p.spawn((
                         ReactorPowerGenStats,
-                        ReactorBlockReference(ev.0),
+                        ReactorBlockReference(block),
                         Text::new(""),
                         TextFont {
                             font_size: FontSize::Px(34.0),
@@ -181,7 +196,7 @@ fn create_ui(
                         .with_children(|p| {
                             p.spawn((
                                 ReactorFuelStatusBar,
-                                ReactorBlockReference(ev.0),
+                                ReactorBlockReference(block),
                                 Node {
                                     width: Val::Percent(0.0),
                                     height: Val::Percent(100.0),
@@ -194,8 +209,13 @@ fn create_ui(
                     });
                 });
 
+                // An invalid reactor can't be turned on
+                if ev.invalid_reason.is_some() {
+                    return;
+                }
+
                 p.spawn((
-                    ReactorBlockReference(ev.0),
+                    ReactorBlockReference(block),
                     ToggleReactorBtn,
                     CosmosButton {
                         text: Some((
