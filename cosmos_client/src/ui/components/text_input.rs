@@ -13,6 +13,7 @@ use bevy::{
 use crate::ui::{
     UiSystemSet,
     components::focus::{KeepFocused, OnSpawnFocus},
+    constants::PANEL_MUTED_TEXT,
 };
 
 #[derive(Deref, Component, Debug, Default, Reflect)]
@@ -110,7 +111,7 @@ impl Default for PlaceholderText {
     fn default() -> Self {
         Self {
             text: "".into(),
-            color: bevy::color::palettes::css::GRAY.into(),
+            color: PANEL_MUTED_TEXT.with_alpha(0.7),
         }
     }
 }

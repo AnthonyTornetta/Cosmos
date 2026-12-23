@@ -23,8 +23,9 @@ use crate::{
             checkbox::{Checkbox, checkbox},
             modal::confirm_modal::{ConfirmModal, ConfirmModalComplete, TextModalButtons},
             text_input::{InputValue, PlaceholderText, TextInput},
-            window::WindowAssets,
+            window::GuiWindow,
         },
+        constants::{PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_RADIUS, PANEL_TEXT},
         font::DefaultFont,
         main_menu::{MainMenuRootUiNode, MainMenuSubState, MainMenuSystemSet, in_main_menu_state},
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue, add_reactable_type},
@@ -392,7 +393,6 @@ fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFo
              q_already_exists: Query<(), With<CreateWorldUi>>,
              mut commands: Commands,
              default_font: Res<DefaultFont>,
-             window_assets: Res<WindowAssets>,
              mut input_focus: ResMut<InputFocus>| {
                 if !q_already_exists.is_empty() {
                     return;
@@ -416,8 +416,8 @@ fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFo
 
                 ecmds.with_children(|p| {
                     p.spawn((
-                        BackgroundColor(Srgba::hex("#333333").unwrap().into()),
-                        BorderColor::all(Srgba::hex("#111111").unwrap()),
+                        BackgroundColor(PANEL_BACKGROUND),
+                        BorderColor::all(PANEL_ACCENT),
                         Node {
                             position_type: PositionType::Absolute,
                             margin: UiRect::all(Val::Auto),
@@ -426,6 +426,7 @@ fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFo
                             max_height: Val::Px(800.0),
                             height: Val::Percent(100.0),
                             border: UiRect::all(Val::Px(2.0)),
+                            border_radius: BorderRadius::all(Val::Px(PANEL_RADIUS)),
                             flex_direction: FlexDirection::Column,
                             ..Default::default()
                         },
@@ -441,23 +442,21 @@ fn create_menu(p: &mut RelatedSpawnerCommands<ChildOf>, default_font: &DefaultFo
                                 justify_content: JustifyContent::SpaceBetween,
                                 align_items: AlignItems::Center,
                                 width: Val::Percent(100.0),
-                                height: Val::Px(60.0),
-                                padding: UiRect::new(Val::Px(20.0), Val::Px(20.0), Val::Px(0.0), Val::Px(0.0)),
-
+                                height: Val::Px(GuiWindow::TITLE_BAR_HEIGHT_PX),
+                                padding: UiRect::horizontal(Val::Px(24.0)),
+                                border: UiRect::bottom(Val::Px(1.0)),
                                 ..default()
                             },
-                            BackgroundColor(css::WHITE.into()),
-                            ImageNode::new(window_assets.title_bar_image.clone())
-                                .with_mode(NodeImageMode::Stretch)
-                                .with_visual_box(VisualBox::BorderBox),
+                            BorderColor::all(PANEL_DIVIDER),
                         ));
 
                         title_bar.with_children(|parent| {
                             parent.spawn((
                                 Name::new("Title Text"),
                                 Text::new("Create World"),
+                                TextColor(PANEL_TEXT),
                                 TextFont {
-                                    font_size: FontSize::Px(24.0),
+                                    font_size: FontSize::Px(28.0),
                                     font: default_font.clone().into(),
                                     ..Default::default()
                                 },

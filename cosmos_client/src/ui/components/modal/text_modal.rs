@@ -2,14 +2,15 @@
 
 use crate::ui::{
     components::{
-        button::{ButtonEvent, CosmosButton},
-        modal::{Modal, ModalBody},
+        button::{ButtonEvent, ButtonStyles},
+        modal::{Modal, ModalBody, modal_button, modal_button_row},
         text_input::{InputType, InputValue, TextInput},
     },
+    constants::{CONTROL_RADIUS, PANEL_ACCENT, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_TEXT},
     font::DefaultFont,
 };
 
-use bevy::{color::palettes::css, input_focus::InputFocus, prelude::*};
+use bevy::{input_focus::InputFocus, prelude::*};
 use cosmos_core::ecs::NeedsDespawned;
 
 #[derive(Default)]
@@ -45,119 +46,60 @@ fn on_add_text_modal(
 ) {
     for (modal_ent, modal, modal_body) in q_text_modal.iter() {
         commands.entity(modal_body.0).with_children(|p| {
-            p.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                width: Val::Percent(100.0),
-                ..Default::default()
-            })
-            .with_children(|p| {
-                let mut ent = None;
-                p.spawn(Node {
-                    flex_grow: 1.0,
-                    margin: UiRect::all(Val::Px(10.0)),
-                    flex_direction: FlexDirection::Column,
-                    ..Default::default()
-                })
-                .with_children(|p| {
-                    if !modal.prompt.is_empty() {
-                        p.spawn((
-                            Text::new(modal.prompt.clone()),
-                            TextFont {
-                                font: font.get().into(),
-                                font_size: FontSize::Px(24.0),
-                                ..Default::default()
-                            },
-                            Node {
-                                margin: UiRect::bottom(Val::Px(10.0)),
-                                ..Default::default()
-                            },
-                        ));
-                    }
+            if !modal.prompt.is_empty() {
+                p.spawn((
+                    Text::new(modal.prompt.clone()),
+                    TextFont {
+                        font: font.get().into(),
+                        font_size: FontSize::Px(18.0),
+                        ..Default::default()
+                    },
+                    TextColor(PANEL_MUTED_TEXT),
+                ));
+            }
 
-                    ent = Some(
-                        p.spawn((
-                            ModalEntity(modal_ent),
-                            TextInput {
-                                input_type: modal.input_type,
-                                ..Default::default()
-                            },
-                            InputValue::new(modal.starting_value.clone()),
-                            TextFont {
-                                font: font.get().into(),
-                                font_size: FontSize::Px(24.0),
-                                ..Default::default()
-                            },
-                            Node {
-                                width: Val::Percent(100.0),
-                                ..Default::default()
-                            },
-                        ))
-                        .id(),
-                    );
-                });
+            let ent = p
+                .spawn((
+                    ModalEntity(modal_ent),
+                    TextInput {
+                        input_type: modal.input_type,
+                        ..Default::default()
+                    },
+                    InputValue::new(modal.starting_value.clone()),
+                    TextFont {
+                        font: font.get().into(),
+                        font_size: FontSize::Px(20.0),
+                        ..Default::default()
+                    },
+                    TextColor(PANEL_TEXT),
+                    BackgroundColor(PANEL_INSET_BACKGROUND),
+                    BorderColor::all(PANEL_ACCENT),
+                    Node {
+                        width: Val::Percent(100.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+                        ..Default::default()
+                    },
+                ))
+                .id();
 
-                let ent = ent.expect("Set above");
+            focus.set(ent, bevy::input_focus::FocusCause::Auto);
 
-                focus.set(ent, bevy::input_focus::FocusCause::Auto);
+            p.spawn(modal_button_row()).with_children(|p| match modal.buttons {
+                TextModalButtons::OkCancel => {
+                    p.spawn((
+                        TextValueEnt(ent),
+                        ModalEntity(modal_ent),
+                        modal_button(&font, "Cancel", ButtonStyles::subtle()),
+                    ))
+                    .observe(|ev: On<ButtonEvent>, q_modal_ent: Query<&ModalEntity>, mut commands: Commands| {
+                        if let Ok(modal_ent) = q_modal_ent.get(ev.0) {
+                            commands.entity(modal_ent.0).insert(NeedsDespawned);
+                        }
+                    });
 
-                p.spawn(Node {
-                    width: Val::Percent(100.0),
-                    ..Default::default()
-                })
-                .with_children(|p| match modal.buttons {
-                    TextModalButtons::OkCancel => {
-                        p.spawn((
-                            TextValueEnt(ent),
-                            CosmosButton {
-                                text: Some((
-                                    "Cancel".into(),
-                                    TextFont {
-                                        font_size: FontSize::Px(24.0),
-                                        font: font.get().into(),
-                                        ..Default::default()
-                                    },
-                                    Default::default(),
-                                )),
-                                ..Default::default()
-                            },
-                            Node {
-                                flex_grow: 1.0,
-                                padding: UiRect::all(Val::Px(8.0)),
-                                ..Default::default()
-                            },
-                            BackgroundColor(css::DARK_GREY.into()),
-                            ModalEntity(modal_ent),
-                        ))
-                        .observe(
-                            |ev: On<ButtonEvent>, q_modal_ent: Query<&ModalEntity>, mut commands: Commands| {
-                                if let Ok(modal_ent) = q_modal_ent.get(ev.0) {
-                                    commands.entity(modal_ent.0).insert(NeedsDespawned);
-                                }
-                            },
-                        );
-
-                        p.spawn((
-                            Node {
-                                flex_grow: 1.0,
-                                padding: UiRect::all(Val::Px(8.0)),
-                                ..Default::default()
-                            },
-                            TextValueEnt(ent),
-                            CosmosButton {
-                                text: Some((
-                                    "Ok".into(),
-                                    TextFont {
-                                        font_size: FontSize::Px(24.0),
-                                        font: font.get().into(),
-                                        ..Default::default()
-                                    },
-                                    TextColor(css::BLACK.into()),
-                                )),
-                                ..Default::default()
-                            },
-                            BackgroundColor(css::AQUA.into()),
-                        ))
+                    p.spawn((TextValueEnt(ent), modal_button(&font, "Ok", ButtonStyles::primary())))
                         .observe(
                             |ev: On<ButtonEvent>,
                              q_text_ent: Query<&TextValueEnt>,
@@ -177,8 +119,7 @@ fn on_add_text_modal(
                                 commands.entity(modal_ent.0).insert(NeedsDespawned);
                             },
                         );
-                    }
-                });
+                }
             });
         });
     }

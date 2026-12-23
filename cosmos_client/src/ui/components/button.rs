@@ -1,13 +1,15 @@
 //! An batteries included way to add an interactive button that will easily send out events when a button is clicked.
 
-use bevy::color::palettes::css;
 use bevy::picking::hover::PickingInteraction;
 use bevy::prelude::*;
 
 use cosmos_core::ecs::NeedsDespawned;
 
 use crate::input::inputs::{CosmosInputs, InputChecker, InputHandler};
-use crate::ui::UiSystemSet;
+use crate::ui::{
+    UiSystemSet,
+    constants::{DANGER_BUTTON_COLOR, DANGER_BUTTON_HOVER_COLOR, PANEL_TEXT, PRIMARY_BUTTON_COLOR, PRIMARY_BUTTON_HOVER_COLOR},
+};
 
 use super::Disabled;
 use super::show_cursor::any_open_menus;
@@ -56,16 +58,48 @@ pub struct ButtonStyles {
     pub press_foreground_color: Color,
 }
 
+impl ButtonStyles {
+    /// A low-contrast, translucent button. Used for most buttons on a panel.
+    pub fn subtle() -> Self {
+        Self {
+            background_color: Color::srgba(1.0, 1.0, 1.0, 0.06),
+            foreground_color: PANEL_TEXT,
+            hover_background_color: Color::srgba(1.0, 1.0, 1.0, 0.14),
+            hover_foreground_color: PANEL_TEXT,
+            press_background_color: Color::srgba(1.0, 1.0, 1.0, 0.03),
+            press_foreground_color: PANEL_TEXT,
+        }
+    }
+
+    /// A filled button for the main (confirming) action of a panel. There should generally only be
+    /// one of these visible at a time.
+    pub fn primary() -> Self {
+        Self {
+            background_color: PRIMARY_BUTTON_COLOR,
+            foreground_color: PANEL_TEXT,
+            hover_background_color: PRIMARY_BUTTON_HOVER_COLOR,
+            hover_foreground_color: PANEL_TEXT,
+            press_background_color: PRIMARY_BUTTON_COLOR,
+            press_foreground_color: PANEL_TEXT,
+        }
+    }
+
+    /// A filled button for a destructive action, such as deleting something
+    pub fn danger() -> Self {
+        Self {
+            background_color: DANGER_BUTTON_COLOR,
+            foreground_color: PANEL_TEXT,
+            hover_background_color: DANGER_BUTTON_HOVER_COLOR,
+            hover_foreground_color: PANEL_TEXT,
+            press_background_color: DANGER_BUTTON_COLOR,
+            press_foreground_color: PANEL_TEXT,
+        }
+    }
+}
+
 impl Default for ButtonStyles {
     fn default() -> Self {
-        Self {
-            background_color: css::GRAY.into(),
-            foreground_color: css::WHITE.into(),
-            hover_background_color: css::GRAY.into(),
-            hover_foreground_color: css::WHITE.into(),
-            press_background_color: Srgba::hex("333333").unwrap().into(),
-            press_foreground_color: css::WHITE.into(),
-        }
+        Self::subtle()
     }
 }
 

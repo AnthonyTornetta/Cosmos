@@ -12,7 +12,11 @@ use photo_booth::RenderedItemAtlas;
 
 use crate::lang::Lang;
 
-use super::{UiSystemSet, font::DefaultFont};
+use super::{
+    UiSystemSet,
+    constants::{PANEL_ACCENT, PANEL_BACKGROUND, PANEL_TEXT},
+    font::DefaultFont,
+};
 
 pub mod photo_booth;
 
@@ -124,7 +128,7 @@ fn render_tooltips(
 
             let text_style = TextFont {
                 font: font.0.clone().into(),
-                font_size: FontSize::Px(24.0),
+                font_size: FontSize::Px(20.0),
                 ..Default::default()
             };
 
@@ -132,18 +136,13 @@ fn render_tooltips(
                 ItemTooltip { owner: ent },
                 Node {
                     position_type: PositionType::Absolute,
-                    padding: UiRect::all(Val::Px(4.0)),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..Default::default()
                 },
-                BackgroundColor(
-                    Srgba {
-                        red: 0.0,
-                        green: 0.0,
-                        blue: 0.0,
-                        alpha: 0.95,
-                    }
-                    .into(),
-                ),
+                BackgroundColor(PANEL_BACKGROUND.with_alpha(0.98)),
+                BorderColor::all(PANEL_ACCENT),
                 Pickable {
                     is_hoverable: false,
                     should_block_lower: false,
@@ -166,6 +165,7 @@ fn render_tooltips(
                             should_block_lower: false,
                         },
                         text_style.clone(),
+                        TextColor(PANEL_TEXT),
                     ));
                 })
                 .id();
@@ -213,8 +213,8 @@ fn reposition_tooltips(
 
         visibility.set_if_neq(Visibility::Inherited);
 
-        tt_node.left = Val::Px(cursor_pos.x + 5.0);
-        tt_node.top = Val::Px(cursor_pos.y + 5.0);
+        tt_node.left = Val::Px(cursor_pos.x + 14.0);
+        tt_node.top = Val::Px(cursor_pos.y + 14.0);
     }
 }
 

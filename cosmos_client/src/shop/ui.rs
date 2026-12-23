@@ -51,7 +51,7 @@ use crate::{
         },
         constants::{
             CREDITS_COLOR, CROSS, NEGATIVE_COLOR, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT,
-            PANEL_TEXT, POSITIVE_COLOR,
+            PANEL_SELECTED, PANEL_TEXT, POSITIVE_COLOR,
         },
         font::DefaultFont,
         item_renderer::{NoHoverTooltip, RenderItem},
@@ -66,7 +66,6 @@ const SELL_HOVER_COLOR: Color = Color::srgb(0.84, 0.57, 0.19);
 const DISABLED_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 const ROW_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.03);
 const ROW_HOVER_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.09);
-const SELECTED_COLOR: Color = Color::srgba(0.478, 0.827, 0.863, 0.2);
 
 #[derive(Message, Debug, Clone, Copy)]
 /// Opens the shop menu, closing any shop menu that is already open.
@@ -424,7 +423,7 @@ fn build_shop_ui(mut commands: Commands, q_added: Query<Entity, Added<ShopUi>>, 
                             },
                             CosmosButton {
                                 text: Some((CROSS.to_string(), text_font(&font, 24.0), TextColor(PANEL_TEXT))),
-                                button_styles: Some(subtle_button_styles()),
+                                button_styles: Some(ButtonStyles::subtle()),
                                 ..Default::default()
                             },
                         ))
@@ -761,7 +760,7 @@ fn build_details(p: &mut ChildSpawnerCommands, ui: Entity, font: &DefaultFont) {
                 },
                 CosmosButton {
                     text: Some((label.into(), text_font(font, 16.0), TextColor(PANEL_TEXT))),
-                    button_styles: Some(subtle_button_styles()),
+                    button_styles: Some(ButtonStyles::subtle()),
                     ..Default::default()
                 },
             ))
@@ -861,17 +860,6 @@ fn divider(p: &mut ChildSpawnerCommands) {
             ..Default::default()
         },
     ));
-}
-
-fn subtle_button_styles() -> ButtonStyles {
-    ButtonStyles {
-        background_color: Color::srgba(1.0, 1.0, 1.0, 0.06),
-        foreground_color: PANEL_TEXT,
-        hover_background_color: Color::srgba(1.0, 1.0, 1.0, 0.14),
-        hover_foreground_color: PANEL_TEXT,
-        press_background_color: Color::srgba(1.0, 1.0, 1.0, 0.03),
-        press_foreground_color: PANEL_TEXT,
-    }
 }
 
 fn on_close_shop(ev: On<ButtonEvent>, q_close: Query<&CloseShopButton>, mut commands: Commands) {
@@ -1184,7 +1172,7 @@ fn style_interactive_elements(
 
         let is_selected = selected.0 == Some(row.item_id);
         let (bg_color, border_color) = if is_selected {
-            (SELECTED_COLOR, PANEL_ACCENT)
+            (PANEL_SELECTED, PANEL_ACCENT)
         } else if hovered(interaction) {
             (ROW_HOVER_COLOR, Color::NONE)
         } else {
@@ -1201,7 +1189,7 @@ fn style_interactive_elements(
         };
 
         let (bg_color, border_color) = if mode == tab.mode {
-            (SELECTED_COLOR, PANEL_ACCENT)
+            (PANEL_SELECTED, PANEL_ACCENT)
         } else if hovered(interaction) {
             (ROW_HOVER_COLOR, Color::NONE)
         } else {

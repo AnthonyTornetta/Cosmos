@@ -6,7 +6,7 @@ use cosmos_core::{
 
 use crate::{
     input::inputs::{CosmosInputs, InputChecker, InputHandler},
-    ui::font::DefaultFont,
+    ui::{constants::SECTION_RADIUS, font::DefaultFont},
 };
 
 use super::style;
@@ -52,8 +52,8 @@ fn on_open_req_coms_ui(
                     top: Val::Percent(18.0),
                     padding: UiRect::all(Val::Px(18.0)),
                     row_gap: Val::Px(10.0),
-                    border: UiRect::top(Val::Px(3.0)),
-                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                     flex_direction: FlexDirection::Column,
                     ..Default::default()
                 },

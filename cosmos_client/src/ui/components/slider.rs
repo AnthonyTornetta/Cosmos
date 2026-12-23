@@ -5,12 +5,14 @@
 use bevy::picking::hover::PickingInteraction;
 
 use bevy::{
-    color::palettes::css,
     prelude::*,
     window::{PrimaryWindow, Window},
 };
 
-use crate::ui::UiSystemSet;
+use crate::ui::{
+    UiSystemSet,
+    constants::{PANEL_ACCENT, PANEL_TEXT},
+};
 
 use super::{Disabled, show_cursor::any_open_menus};
 
@@ -76,9 +78,9 @@ pub struct SliderStyles {
 impl Default for Slider {
     fn default() -> Self {
         Self {
-            background_color: css::RED.into(),
-            foreground_color: css::GRAY.into(),
-            square_color: css::AQUAMARINE.into(),
+            background_color: Color::srgba(0.0, 0.0, 0.0, 0.4),
+            foreground_color: PANEL_ACCENT,
+            square_color: PANEL_TEXT,
             min: 0,
             max: 100,
             slider_styles: Default::default(),
@@ -122,6 +124,7 @@ fn on_add_slider(mut commands: Commands, mut q_added_slider: Query<(Entity, &mut
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(slider.height),
+                        border_radius: BorderRadius::MAX,
                         margin: UiRect {
                             left: Val::Px(X_MARGIN),
                             right: Val::Px(X_MARGIN),
@@ -143,6 +146,7 @@ fn on_add_slider(mut commands: Commands, mut q_added_slider: Query<(Entity, &mut
                             Node {
                                 width: Val::Percent(percent_selected),
                                 height: Val::Percent(100.0),
+                                border_radius: BorderRadius::MAX,
                                 ..Default::default()
                             },
                         ))
@@ -153,10 +157,13 @@ fn on_add_slider(mut commands: Commands, mut q_added_slider: Query<(Entity, &mut
                         p.spawn((
                             Name::new("Slider square"),
                             BackgroundColor(slider.square_color),
+                            BorderColor::all(slider.foreground_color),
                             Node {
                                 position_type: PositionType::Absolute,
                                 width: Val::Px(square_size),
                                 height: Val::Px(square_size),
+                                border: UiRect::all(Val::Px(3.0)),
+                                border_radius: BorderRadius::MAX,
                                 left: Val::Px(-BASE_SQUARE_SIZE),
                                 top: Val::Px(-BASE_SQUARE_SIZE / 2.0),
                                 ..Default::default()

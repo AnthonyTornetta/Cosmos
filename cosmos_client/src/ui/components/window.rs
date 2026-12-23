@@ -1,16 +1,19 @@
 //! A wrapper around ui components that will make them movable and have a title bar with a close button.
 
-use bevy::{color::palettes::css, picking::hover::PickingInteraction, prelude::*, window::PrimaryWindow};
-use cosmos_core::{ecs::NeedsDespawned, state::GameState};
+use bevy::{picking::hover::PickingInteraction, prelude::*, window::PrimaryWindow};
+use cosmos_core::ecs::NeedsDespawned;
 
 use crate::{
-    asset::asset_loader::load_assets,
-    ui::{UiSystemSet, font::DefaultFont},
+    ui::{
+        UiSystemSet,
+        constants::{CONTROL_RADIUS, CROSS, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_RADIUS, PANEL_TEXT},
+        font::DefaultFont,
+    },
     window::setup::CursorFlagsSet,
 };
 
 use super::{
-    button::{ButtonEvent, CosmosButton},
+    button::{ButtonEvent, ButtonStyles, CosmosButton},
     show_cursor::{ShowCursor, any_open_menus},
 };
 
@@ -22,7 +25,8 @@ pub struct GuiWindow {
     pub title: String,
     /// Styles that effect the wrapper around the children of the window node
     pub body_styles: Node,
-    /// The window's bacground color
+    /// The background color of the window's body (below the title bar). Defaults to transparent, so
+    /// the window's panel background shows through.
     pub window_background: BackgroundColor,
 }
 
@@ -31,14 +35,14 @@ impl Default for GuiWindow {
         Self {
             title: Default::default(),
             body_styles: Default::default(),
-            window_background: BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
+            window_background: BackgroundColor(Color::NONE),
         }
     }
 }
 
 impl GuiWindow {
     /// The height of a window's title bar
-    pub const TITLE_BAR_HEIGHT_PX: f32 = 60.0;
+    pub const TITLE_BAR_HEIGHT_PX: f32 = 72.0;
 }
 
 #[derive(Component)]
@@ -46,24 +50,16 @@ struct TitleBar {
     window_entity: Entity,
 }
 
-#[derive(Resource, Debug)]
-/// The assets used by the [`GuiWindow`]
-pub struct WindowAssets {
-    /// The image used for the titlebar
-    pub title_bar_image: Handle<Image>,
-    /// The image used for the close button
-    pub close_btn_image: Handle<Image>,
-}
-
 fn add_window(
     mut commands: Commands,
     mut q_added_window: Query<(Entity, &GuiWindow, Option<&Children>, &mut Node), Added<GuiWindow>>,
     font: Res<DefaultFont>,
     q_title_bar: Query<(), With<GuiWindowTitleBar>>,
-    window_assets: Res<WindowAssets>,
 ) {
     for (ent, window, children, mut style) in &mut q_added_window {
         style.flex_direction = FlexDirection::Column;
+        style.border = UiRect::all(Val::Px(2.0));
+        style.border_radius = BorderRadius::all(Val::Px(PANEL_RADIUS));
 
         let font = &font.0;
 
@@ -75,34 +71,35 @@ fn add_window(
             .map(|x| x.iter().filter(|x| q_title_bar.contains(*x)).collect::<Vec<_>>())
             .unwrap_or_default();
 
-        style.border = UiRect::all(Val::Px(2.0));
-
         commands
             .entity(ent)
-            .insert((Pickable::default(), BorderColor::all(Srgba::hex("#111").unwrap()), GlobalZIndex(5)))
+            .insert((
+                Pickable::default(),
+                BackgroundColor(PANEL_BACKGROUND),
+                BorderColor::all(PANEL_ACCENT),
+                GlobalZIndex(5),
+            ))
             .with_children(|parent| {
-                // Title bar
-
+                // Title bar - a divider separates it from the body rather than a filled background
                 let mut title_bar = parent.spawn((
                     Name::new("Title Bar"),
                     TitleBar { window_entity: ent },
                     PickingInteraction::None,
                     Pickable::default(),
+                    BorderColor::all(PANEL_DIVIDER),
                     Node {
                         display: Display::Flex,
                         flex_direction: FlexDirection::Row,
                         justify_content: JustifyContent::SpaceBetween,
                         align_items: AlignItems::Center,
+                        column_gap: Val::Px(12.0),
                         width: Val::Percent(100.0),
-                        height: Val::Px(60.0),
-                        padding: UiRect::new(Val::Px(20.0), Val::Px(20.0), Val::Px(0.0), Val::Px(0.0)),
-
+                        height: Val::Px(GuiWindow::TITLE_BAR_HEIGHT_PX),
+                        flex_shrink: 0.0,
+                        padding: UiRect::new(Val::Px(24.0), Val::Px(14.0), Val::Px(0.0), Val::Px(0.0)),
+                        border: UiRect::bottom(Val::Px(1.0)),
                         ..default()
                     },
-                    BackgroundColor(css::WHITE.into()),
-                    ImageNode::new(window_assets.title_bar_image.clone())
-                        .with_mode(NodeImageMode::Stretch)
-                        .with_visual_box(VisualBox::BorderBox),
                 ));
 
                 title_bar.with_children(|parent| {
@@ -113,13 +110,15 @@ fn add_window(
                         },
                         Name::new("Title Text"),
                         Text::new(&window.title),
+                        TextColor(PANEL_TEXT),
                         TextFont {
-                            font_size: FontSize::Px(24.0),
+                            font_size: FontSize::Px(28.0),
                             font: font.clone().into(),
                             ..Default::default()
                         },
-                        TextLayout {
-                            justify: Justify::Center,
+                        Node {
+                            // Pushes any extra title bar children + the close button to the right
+                            flex_grow: 1.0,
                             ..Default::default()
                         },
                     ));
@@ -134,22 +133,23 @@ fn add_window(
                         .spawn((
                             Name::new("Window Close Button"),
                             close_button,
-                            BackgroundColor(css::WHITE.into()),
                             Node {
-                                width: Val::Px(50.0),
-                                height: Val::Px(50.0),
+                                width: Val::Px(44.0),
+                                height: Val::Px(44.0),
+                                flex_shrink: 0.0,
+                                border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                                 ..Default::default()
                             },
                             CosmosButton {
-                                image: Some(ImageNode::new(window_assets.close_btn_image.clone())),
+                                button_styles: Some(ButtonStyles::subtle()),
                                 text: Some((
-                                    "X".into(),
+                                    CROSS.to_string(),
                                     TextFont {
-                                        font_size: FontSize::Px(24.0),
+                                        font_size: FontSize::Px(22.0),
                                         font: font.clone().into(),
                                         ..Default::default()
                                     },
-                                    Default::default(),
+                                    TextColor(PANEL_TEXT),
                                 )),
                                 ..Default::default()
                             },
@@ -164,6 +164,9 @@ fn add_window(
                             window.window_background,
                             Node {
                                 flex_grow: 1.0,
+                                min_height: Val::Px(0.0),
+                                // Keeps a colored body from poking out past the window's rounded corners
+                                border_radius: BorderRadius::bottom(Val::Px(PANEL_RADIUS - 2.0)),
                                 ..window.body_styles.clone()
                             },
                         ))
@@ -259,21 +262,6 @@ pub enum UiWindowSystemSet {
 }
 
 pub(super) fn register(app: &mut App) {
-    load_assets::<Image, WindowAssets, 2>(
-        app,
-        GameState::Loading,
-        [
-            "cosmos/images/ui/inventory-close-button.png",
-            "cosmos/images/ui/inventory-header.png",
-        ],
-        |mut commands, [close_btn_img, header_img]| {
-            commands.insert_resource(WindowAssets {
-                title_bar_image: header_img.0,
-                close_btn_image: close_btn_img.0,
-            })
-        },
-    );
-
     app.configure_sets(
         Update,
         (UiWindowSystemSet::CreateWindow, UiWindowSystemSet::SendWindowMessages).in_set(UiSystemSet::DoUi),
@@ -282,9 +270,7 @@ pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
         (
-            add_window
-                .in_set(UiWindowSystemSet::CreateWindow)
-                .run_if(resource_exists::<WindowAssets>),
+            add_window.in_set(UiWindowSystemSet::CreateWindow),
             move_window
                 .run_if(any_open_menus)
                 .after(CursorFlagsSet::UpdateCursorFlags)

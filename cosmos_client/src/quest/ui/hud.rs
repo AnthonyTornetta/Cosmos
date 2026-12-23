@@ -1,5 +1,4 @@
 use bevy::{
-    color::palettes::css,
     ecs::relationship::{RelatedSpawnerCommands, Relationship},
     prelude::*,
 };
@@ -29,10 +28,10 @@ struct DisplayedOngoingQuest(OngoingQuest);
 #[derive(Component)]
 struct MissionContent;
 
-const TRACKER_BACKGROUND: Color = Color::srgba(0.067, 0.106, 0.145, 0.94);
-const TRACKER_TEXT: Color = Color::srgb(0.890, 0.929, 0.949);
-const TRACKER_MUTED: Color = Color::srgb(0.635, 0.718, 0.776);
-const TRACKER_ACCENT: Color = Color::srgb(0.478, 0.827, 0.863);
+const TRACKER_BACKGROUND: Color = constants::PANEL_BACKGROUND;
+const TRACKER_TEXT: Color = constants::PANEL_TEXT;
+const TRACKER_MUTED: Color = constants::PANEL_MUTED_TEXT;
+const TRACKER_ACCENT: Color = constants::PANEL_ACCENT;
 
 fn display_active_mission(
     q_display: Query<(Entity, &DisplayedOngoingQuest), With<ActiveMissionDisplay>>,
@@ -78,12 +77,12 @@ fn display_active_mission(
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
                 row_gap: Val::Px(8.0),
-                border: UiRect::left(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(constants::SECTION_RADIUS)),
                 ..Default::default()
             },
             BackgroundColor(TRACKER_BACKGROUND),
-            BorderColor::all(TRACKER_ACCENT),
+            BorderColor::all(constants::PANEL_DIVIDER),
         ))
         .with_children(|p| {
             p.spawn((
@@ -292,7 +291,7 @@ fn on_quest_complete(
                     p.spawn((
                         font_style,
                         QuestCompleteText,
-                        TextColor(css::GREEN.into()),
+                        TextColor(constants::CREDITS_COLOR),
                         Text::new(format!("+ ${reward}")),
                     ));
                 }

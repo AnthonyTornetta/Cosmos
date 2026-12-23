@@ -12,7 +12,7 @@ use crate::ui::font::DefaultFont;
 /// How long it takes for a banner to fade in
 const FADE_IN_SECS: f32 = 0.4;
 /// How long a banner is fully visible for
-const SHOW_SECS: f32 = 8.0;
+const SHOW_SECS: f32 = 10.0;
 /// How long it takes for a banner to fade out
 const FADE_OUT_SECS: f32 = 1.5;
 
@@ -114,18 +114,6 @@ fn show_banners(
         commands
             .entity(banner)
             .insert((BannerPart { banner, color: BACKGROUND }, BannerBorder(color.with_alpha(0.6))));
-
-        // Thick bar down the left side in the category's color
-        commands.spawn((
-            Name::new("Category Bar"),
-            Node {
-                width: Val::Px(10.0),
-                ..Default::default()
-            },
-            BackgroundColor(Color::NONE),
-            BannerPart { banner, color },
-            ChildOf(banner),
-        ));
 
         let content = commands
             .spawn((

@@ -25,3 +25,21 @@ pub const CREDITS_COLOR: Color = Color::srgb(1.0, 0.851, 0.4);
 pub const POSITIVE_COLOR: Color = Color::srgb(0.4, 0.8, 0.475);
 /// Used for errors or unfavorable outcomes
 pub const NEGATIVE_COLOR: Color = Color::srgb(0.937, 0.42, 0.388);
+/// Background of a selected row, tab, or slot on a panel
+pub const PANEL_SELECTED: Color = Color::srgba(0.478, 0.827, 0.863, 0.2);
+
+/// Background of the main (confirming) action on a panel
+pub const PRIMARY_BUTTON_COLOR: Color = Color::srgb(0.18, 0.55, 0.35);
+/// [`PRIMARY_BUTTON_COLOR`] when hovered
+pub const PRIMARY_BUTTON_HOVER_COLOR: Color = Color::srgb(0.22, 0.65, 0.42);
+/// Background of a destructive action on a panel (such as deleting something)
+pub const DANGER_BUTTON_COLOR: Color = Color::srgb(0.706, 0.278, 0.247);
+/// [`DANGER_BUTTON_COLOR`] when hovered
+pub const DANGER_BUTTON_HOVER_COLOR: Color = Color::srgb(0.8, 0.33, 0.3);
+
+/// Corner radius of a top-level panel (window)
+pub const PANEL_RADIUS: f32 = 16.0;
+/// Corner radius of a section nested within a panel
+pub const SECTION_RADIUS: f32 = 12.0;
+/// Corner radius of a control (button, input, tab)
+pub const CONTROL_RADIUS: f32 = 8.0;
