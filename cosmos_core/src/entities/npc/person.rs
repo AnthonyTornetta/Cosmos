@@ -1,7 +1,9 @@
 //! A humanoid NPC
 
 use bevy::prelude::*;
-use bevy_rapier3d::prelude::{ActiveEvents, CoefficientCombineRule, Collider, Friction, LockedAxes, ReadMassProperties, RigidBody};
+use bevy_rapier3d::prelude::{
+    ActiveEvents, CoefficientCombineRule, Collider, ExternalImpulse, Friction, LockedAxes, ReadMassProperties, RigidBody, Velocity,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -79,6 +81,8 @@ fn on_add_person(mut commands: Commands, q_person: Query<(Entity, &PersonNPC), A
                 combine_rule: CoefficientCombineRule::Min,
             },
             ReadMassProperties::default(),
+            Velocity::default(),
+            ExternalImpulse::default(),
             ActiveEvents::COLLISION_EVENTS,
             LoadingDistance::new(1, 2),
         ));

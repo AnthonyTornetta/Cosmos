@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-use super::{Bounds, PathError, PathNode, PathingAgent, PathingWorld, find_path};
+use super::{Bounds, PathError, PathNode, PathingAgent, PathingWorld, find_path, reachable_positions};
 
 /// Paths around a [`Structure`], with +Y (relative to the structure) being up.
 ///
@@ -71,6 +71,26 @@ impl<'a> StructurePathingWorld<'a> {
         }
 
         Ok(path)
+    }
+
+    /// Finds every spot the agent can get to from `start` (where its feet are), within
+    /// `max_distance`. Both `start` and the returned positions are relative to the structure.
+    ///
+    /// See [`reachable_positions`] for more details.
+    pub fn reachable_positions(
+        &self,
+        agent: &PathingAgent,
+        start: Vec3,
+        max_distance: f32,
+        max_searched_nodes: usize,
+    ) -> Result<Vec<Vec3>, PathError> {
+        let mut positions = reachable_positions(self, agent, self.to_block_space(start), max_distance, max_searched_nodes)?;
+
+        for position in positions.iter_mut() {
+            *position = self.to_structure_relative(*position);
+        }
+
+        Ok(positions)
     }
 
     fn block_coordinate(&self, block: I64Vec3) -> Option<BlockCoordinate> {
@@ -281,5 +301,52 @@ mod tests {
         assert!(boxes(&collider, Quat::IDENTITY, |_| false).is_empty());
         assert_eq!(boxes(&collider, Quat::IDENTITY, |dir| dir == I64Vec3::Y).len(), 1);
         assert_eq!(boxes(&collider, Quat::IDENTITY, |_| true).len(), 6);
+    }
+
+    #[test]
+    fn paths_around_a_real_structure() {
+        use crate::{
+            block::block_rotation::BlockRotation,
+            entities::npc::person::PersonNPC,
+            structure::{coordinates::ChunkCoordinate, full_structure::FullStructure},
+        };
+
+        let named_block = |name: &str| Block::new(&[], 0, name.to_owned(), 1.0, 1.0, 1.0, vec![], vec![], None, false);
+
+        let mut blocks = Registry::<Block>::new("cosmos:blocks");
+        blocks.register(named_block("cosmos:air"));
+        blocks.register(named_block("cosmos:floor"));
+
+        let mut colliders = Registry::<BlockCollider>::new("cosmos:block_colliders");
+        colliders.register(BlockCollider::new(BlockColliderType::Empty, "cosmos:air"));
+        colliders.register(BlockCollider::new(
+            BlockColliderType::Full(BlockColliderMode::NormalCollider),
+            "cosmos:floor",
+        ));
+
+        let mut full = FullStructure::new(ChunkCoordinate::new(1, 1, 1));
+        let floor = blocks.from_id("cosmos:floor").unwrap();
+        for z in 0..10 {
+            for x in 0..10 {
+                full.set_block_at(BlockCoordinate::new(x, 5, z), floor, BlockRotation::IDENTITY, &blocks, None);
+            }
+        }
+        full.set_loaded();
+        let structure = Structure::Full(full);
+
+        let world = StructurePathingWorld::new(&structure, &blocks, &colliders);
+        let agent = PersonNPC::pathing_agent();
+
+        // Where a person standing on (2, 5, 2) would be, the same way the server works it out
+        let person_center = structure.block_relative_position(BlockCoordinate::new(2, 6, 2)) + Vec3::Y * (PersonNPC::FEET_OFFSET - 0.5);
+        let feet = person_center - Vec3::Y * PersonNPC::FEET_OFFSET;
+
+        let spots = world.reachable_positions(&agent, feet, 3.0, 1000).unwrap();
+        assert!(spots.len() > 1, "{spots:?}");
+        assert!(spots[0].abs_diff_eq(feet, 1e-4), "{} != {feet}", spots[0]);
+
+        let goal = structure.block_relative_position(BlockCoordinate::new(7, 6, 8)) - Vec3::Y * 0.5;
+        let path = world.find_path(&agent, feet, goal, 10_000).unwrap();
+        assert!(path.last().unwrap().position.abs_diff_eq(goal, 1e-4));
     }
 }

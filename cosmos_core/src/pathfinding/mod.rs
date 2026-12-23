@@ -247,6 +247,77 @@ pub fn find_path(
     Err(PathError::NoPath)
 }
 
+/// Finds every spot this agent can stand that it can get to from `start` (where its feet are)
+/// without travelling further than `max_distance`.
+///
+/// Distance is measured the same way paths are: mostly by how far is walked, with jumps counting as
+/// a bit further. The returned positions are where the agent's feet would be (see
+/// [`PathNode::position`]), and include where it starts.
+///
+/// At most `max_searched_nodes` spots will be returned.
+pub fn reachable_positions(
+    world: &impl PathingWorld,
+    agent: &PathingAgent,
+    start: Vec3,
+    max_distance: f32,
+    max_searched_nodes: usize,
+) -> Result<Vec<Vec3>, PathError> {
+    let mut search = Search::new(world, agent);
+
+    let start_node = search.find_start(start).ok_or(PathError::InvalidStart)?;
+
+    // Dijkstra's algorithm, stopping at the max distance
+    let mut open = BinaryHeap::new();
+    let mut costs = HashMap::<I64Vec3, f32>::new();
+    let mut reached = vec![];
+    let mut neighbors = Vec::new();
+
+    costs.insert(start_node, 0.0);
+    open.push(OpenNode {
+        estimated_total: 0.0,
+        cost: 0.0,
+        node: start_node,
+    });
+
+    while let Some(OpenNode { cost, node, .. }) = open.pop() {
+        if costs.get(&node).is_some_and(|&best| cost > best) {
+            continue;
+        }
+
+        let (x, z) = center_xz(node);
+        let floor = search.floor(node).expect("Searched nodes must be standable");
+        reached.push(Vec3::new(x, floor, z));
+
+        if reached.len() >= max_searched_nodes {
+            break;
+        }
+
+        neighbors.clear();
+        search.neighbors(node, &mut neighbors);
+
+        for &Neighbor {
+            node: next,
+            cost: move_cost,
+            ..
+        } in &neighbors
+        {
+            let next_cost = cost + move_cost;
+            if next_cost > max_distance || costs.get(&next).is_some_and(|&best| best <= next_cost) {
+                continue;
+            }
+
+            costs.insert(next, next_cost);
+            open.push(OpenNode {
+                estimated_total: next_cost,
+                cost: next_cost,
+                node: next,
+            });
+        }
+    }
+
+    Ok(reached)
+}
+
 /// A node waiting to be searched
 struct OpenNode {
     estimated_total: f32,
@@ -284,6 +355,11 @@ struct Neighbor {
     floor: f32,
     movement: Movement,
     cost: f32,
+}
+
+/// The center of this block on the x and z axes
+fn center_xz(node: I64Vec3) -> (f32, f32) {
+    (node.x as f32 + 0.5, node.z as f32 + 0.5)
 }
 
 const STRAIGHT_DIRECTIONS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -339,11 +415,6 @@ impl<'a, W: PathingWorld> Search<'a, W> {
         true
     }
 
-    /// The center of this block on the x and z axes
-    fn center_xz(node: I64Vec3) -> (f32, f32) {
-        (node.x as f32 + 0.5, node.z as f32 + 0.5)
-    }
-
     /// If the agent can stand with its feet in this block, this returns the height of the floor
     /// it would be standing on.
     ///
@@ -364,7 +435,7 @@ impl<'a, W: PathingWorld> Search<'a, W> {
             return None;
         }
 
-        let (x, z) = Self::center_xz(node);
+        let (x, z) = center_xz(node);
         let bottom = node.y as f32 - EPSILON;
         let top = node.y as f32 + 1.0 - EPSILON;
 
@@ -381,8 +452,8 @@ impl<'a, W: PathingWorld> Search<'a, W> {
     /// If the agent can move from standing at `from` to standing at `to`, assuming it goes straight
     /// up (if needed), then straight across, then straight down (if needed).
     fn can_move_between(&mut self, from: I64Vec3, from_floor: f32, to: I64Vec3, to_floor: f32) -> bool {
-        let (fx, fz) = Self::center_xz(from);
-        let (tx, tz) = Self::center_xz(to);
+        let (fx, fz) = center_xz(from);
+        let (tx, tz) = center_xz(to);
         let across = from_floor.max(to_floor);
         let top = across + self.agent.height;
 
@@ -411,9 +482,12 @@ impl<'a, W: PathingWorld> Search<'a, W> {
 
     fn find_start(&mut self, feet: Vec3) -> Option<I64Vec3> {
         let block = feet.floor().as_i64vec3();
+        // Physics lets things sink slightly into what they're standing on, so the feet can be just
+        // below the top of the floor (and so in the floor's block). Start looking slightly above them.
+        let highest = (feet.y + MAX_STEP_HEIGHT).floor() as i64;
         let lowest = (feet.y - self.agent.max_fall_height).floor() as i64;
         // The highest standable spot that isn't above the agent's feet is where it'll land
-        (lowest..=block.y)
+        (lowest..=highest)
             .rev()
             .map(|y| I64Vec3::new(block.x, y, block.z))
             .find(|&node| self.floor(node).is_some_and(|floor| floor <= feet.y + MAX_STEP_HEIGHT))
@@ -501,7 +575,7 @@ impl<'a, W: PathingWorld> Search<'a, W> {
         let mut current = goal;
 
         loop {
-            let (x, z) = Self::center_xz(current);
+            let (x, z) = center_xz(current);
             let floor = self.floor(current).expect("Path nodes must be standable");
             let previous = came_from.get(&current);
 
@@ -793,6 +867,17 @@ mod tests {
     }
 
     #[test]
+    fn start_slightly_sunk_into_the_floor() {
+        let world = TestWorld::with_floor(4, 1);
+        // Physics engines let things sink a tiny bit into the ground
+        let sunk = path(&world, &person(), Vec3::new(0.5, 0.99998, 0.5), feet(3, 1, 0)).unwrap();
+        assert_eq!(sunk[0].position, feet(0, 1, 0));
+
+        // Exactly on the ground works too
+        assert!(path(&world, &person(), feet(0, 1, 0), feet(3, 1, 0)).is_ok());
+    }
+
+    #[test]
     fn start_in_the_air_lands_first() {
         let world = TestWorld::with_floor(4, 1);
         let path = path(&world, &person(), Vec3::new(0.5, 2.3, 0.5), feet(3, 1, 0)).unwrap();
@@ -820,5 +905,25 @@ mod tests {
             find_path(&world, &person(), feet(0, 1, 0), feet(39, 1, 39), 10),
             Err(PathError::SearchLimitReached)
         );
+    }
+
+    #[test]
+    fn reachable_positions_stay_within_distance_and_walls() {
+        let mut world = TestWorld::with_floor(9, 9);
+        // A room from (0, 0) to (4, 4), with no way out
+        world.fill(I64Vec3::new(5, 1, 0), I64Vec3::new(5, 3, 8));
+        world.fill(I64Vec3::new(0, 1, 5), I64Vec3::new(4, 3, 5));
+
+        let nearby = reachable_positions(&world, &person(), feet(2, 1, 2), 1.0, DEFAULT_MAX_SEARCHED_NODES).unwrap();
+        // The start, and one step in each straight direction (diagonal steps are further than 1)
+        assert_eq!(nearby.len(), 5);
+        assert!(nearby.contains(&feet(2, 1, 2)));
+
+        let room = reachable_positions(&world, &person(), feet(2, 1, 2), 100.0, DEFAULT_MAX_SEARCHED_NODES).unwrap();
+        assert_eq!(room.len(), 25);
+        assert!(room.iter().all(|p| p.x < 5.0 && p.z < 5.0));
+
+        let limited = reachable_positions(&world, &person(), feet(2, 1, 2), 100.0, 7).unwrap();
+        assert_eq!(limited.len(), 7);
     }
 }
