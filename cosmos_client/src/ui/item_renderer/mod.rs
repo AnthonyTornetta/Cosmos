@@ -47,7 +47,17 @@ struct ItemTooltipPointer(Entity);
 pub struct NoHoverTooltip;
 
 #[derive(Component)]
-struct ItemTooltip;
+/// The hover tooltip for an item.
+///
+/// This is spawned as its own UI root (not as a child of the item it describes) so that it is
+/// never clipped by the item's containers and is always drawn above every other UI element.
+struct ItemTooltip {
+    /// The UI node this tooltip describes
+    owner: Entity,
+}
+
+/// Tooltips should always be drawn above everything else
+const TOOLTIP_Z_INDEX: i32 = i32::MAX;
 
 #[derive(Component, Reflect, Debug)]
 /// A [`RenderItem`] with this will display this text instead of the item's name.
@@ -71,6 +81,7 @@ fn render_tooltips(
         (Without<NoHoverTooltip>, Changed<PickingInteraction>),
     >,
     q_any_item_tooltips: Query<&PickingInteraction, With<ItemTooltipPointer>>,
+    q_target_camera: Query<&ComputedUiTargetCamera>,
     font: Res<DefaultFont>,
     items: Res<Registry<Item>>,
     lang: Res<Lang<Item>>,
@@ -117,31 +128,36 @@ fn render_tooltips(
                 ..Default::default()
             };
 
-            let tt_ent = commands
-                .spawn((
-                    ItemTooltip,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        padding: UiRect::all(Val::Px(4.0)),
-                        ..Default::default()
-                    },
-                    BackgroundColor(
-                        Srgba {
-                            red: 0.0,
-                            green: 0.0,
-                            blue: 0.0,
-                            alpha: 0.95,
-                        }
-                        .into(),
-                    ),
-                    Pickable {
-                        is_hoverable: false,
-                        should_block_lower: false,
-                    },
-                    Name::new("Item Tooltip"),
-                    GlobalZIndex(100),
-                    ChildOf(ent),
-                ))
+            let mut tt_ecmds = commands.spawn((
+                ItemTooltip { owner: ent },
+                Node {
+                    position_type: PositionType::Absolute,
+                    padding: UiRect::all(Val::Px(4.0)),
+                    ..Default::default()
+                },
+                BackgroundColor(
+                    Srgba {
+                        red: 0.0,
+                        green: 0.0,
+                        blue: 0.0,
+                        alpha: 0.95,
+                    }
+                    .into(),
+                ),
+                Pickable {
+                    is_hoverable: false,
+                    should_block_lower: false,
+                },
+                Name::new("Item Tooltip"),
+                GlobalZIndex(TOOLTIP_Z_INDEX),
+            ));
+
+            // Since this isn't a child of the item, make sure it's rendered by the same camera
+            if let Some(cam) = q_target_camera.get(ent).ok().and_then(|c| c.get()) {
+                tt_ecmds.insert(UiTargetCamera(cam));
+            }
+
+            let tt_ent = tt_ecmds
                 .with_children(|p| {
                     p.spawn((
                         Text::new(text),
@@ -159,30 +175,46 @@ fn render_tooltips(
     }
 }
 
+/// Tooltips aren't children of the item they describe, so they need to be cleaned up manually if
+/// that item stops pointing to them (or is despawned).
+fn despawn_orphaned_tooltips(
+    mut commands: Commands,
+    q_tooltip: Query<(Entity, &ItemTooltip), Without<NeedsDespawned>>,
+    q_pointer: Query<&ItemTooltipPointer>,
+) {
+    for (tt_ent, tooltip) in q_tooltip.iter() {
+        if q_pointer.get(tooltip.owner).is_ok_and(|p| p.0 == tt_ent) {
+            continue;
+        }
+
+        commands.entity(tt_ent).insert(NeedsDespawned);
+    }
+}
+
 fn reposition_tooltips(
     q_windows: Query<&Window, With<PrimaryWindow>>,
-    mut q_tooltip: Query<(&mut Node, &ChildOf), With<ItemTooltip>>,
-    q_node: Query<(&UiGlobalTransform, &ComputedNode)>,
+    mut q_tooltip: Query<(&mut Node, &mut Visibility, &ItemTooltip)>,
+    q_owner_visibility: Query<&InheritedVisibility>,
 ) {
-    for (mut tt_node, parent) in q_tooltip.iter_mut() {
-        let Ok(window) = q_windows.single() else {
+    let Ok(window) = q_windows.single() else {
+        return;
+    };
+
+    let cursor_pos = window.cursor_position();
+
+    for (mut tt_node, mut visibility, tooltip) in q_tooltip.iter_mut() {
+        // This used to be inherited from the owner when the tooltip was its child
+        let owner_visible = q_owner_visibility.get(tooltip.owner).is_ok_and(|v| v.get());
+
+        let Some(cursor_pos) = cursor_pos.filter(|_| owner_visible) else {
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
 
-        let Some(cursor_pos) = window.cursor_position() else {
-            continue;
-        };
+        visibility.set_if_neq(Visibility::Inherited);
 
-        let Ok((g_trans, parent_node)) = q_node.get(parent.parent()) else {
-            continue;
-        };
-
-        let t = g_trans.translation;
-        let bounds = Rect::from_center_size(t, parent_node.size());
-        let offset = cursor_pos - bounds.min;
-
-        tt_node.left = Val::Px(offset.x + 5.0);
-        tt_node.top = Val::Px(offset.y + 5.0);
+        tt_node.left = Val::Px(cursor_pos.x + 5.0);
+        tt_node.top = Val::Px(cursor_pos.y + 5.0);
     }
 }
 
@@ -280,7 +312,13 @@ pub(super) fn register(app: &mut App) {
     app.configure_sets(Update, RenderItemSystemSet::RenderItems.in_set(UiSystemSet::DoUi))
         .add_systems(
             Update,
-            (render_items, render_cooldowns, render_tooltips, reposition_tooltips)
+            (
+                render_items,
+                render_cooldowns,
+                render_tooltips,
+                despawn_orphaned_tooltips,
+                reposition_tooltips,
+            )
                 .chain()
                 .in_set(RenderItemSystemSet::RenderItems)
                 .run_if(in_state(GameState::Playing).or_else(in_state(GameState::LoadingWorld))),
