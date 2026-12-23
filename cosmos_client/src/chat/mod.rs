@@ -244,7 +244,7 @@ fn display_messages(
             return;
         };
 
-        let text = Text::new(msg);
+        let text = Text::new(msg.replace("\t", "  "));
         let text_layout = TextLayout {
             linebreak: LineBreak::AnyCharacter,
             ..Default::default()
