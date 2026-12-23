@@ -16,7 +16,7 @@ pub struct SectorDanger {
 }
 
 /// A way of guaging relative danger
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Reflect)]
 pub enum SectorDangerRange {
     /// The most peaceful type of sector - no pirate activity and frequent NPC encounters.
     VeryPeaceful,
