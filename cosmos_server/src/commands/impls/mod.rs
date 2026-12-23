@@ -6,6 +6,7 @@ mod blueprint;
 mod blueprints;
 mod convert_blueprint;
 mod despawn;
+mod event;
 mod faction;
 mod gamemode;
 mod give;
@@ -44,6 +45,7 @@ pub(super) fn register(app: &mut App) {
     say::register(app);
     list::register(app);
     despawn::register(app);
+    event::register(app);
     faction::register(app);
     gamemode::register(app);
     blueprints::register(app);

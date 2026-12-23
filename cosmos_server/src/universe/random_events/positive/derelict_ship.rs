@@ -1,10 +1,9 @@
 //! A derelict ship is found drifting near the players, with loot left aboard.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParamItem, prelude::*};
 use cosmos_core::{
     entities::player::Player,
-    netty::sync::{IdentifiableComponent, events::server_event::NettyMessageWriter},
-    notifications::Notification,
+    netty::sync::IdentifiableComponent,
     physics::location::{Location, SECTOR_DIMENSIONS},
     registry::Registry,
     utils::{quat_math::random_quat, random::random_range},
@@ -55,10 +54,12 @@ pub struct DerelictShipSighting;
 impl RandomEvent for DerelictShipSighting {
     const CATEGORY: RandomEventCategory = RandomEventCategory::Positive;
     const WEIGHT: f32 = 1.0;
+    const TITLE: &'static str = "Derelict ship detected";
+    const DESCRIPTION: &'static str = "Your scanners picked up an abandoned ship nearby. There may be something left aboard.";
 
     type Param = Query<'static, 'static, &'static Location, With<DerelictShip>>;
 
-    fn can_fire(context: &RandomEventContext, q_derelicts: &mut Query<&Location, With<DerelictShip>>) -> bool {
+    fn can_fire(context: &RandomEventContext, q_derelicts: &mut SystemParamItem<Self::Param>) -> bool {
         !q_derelicts.iter().any(|loc| context.is_near(loc, NEARBY_DISTANCE))
     }
 }
@@ -66,9 +67,8 @@ impl RandomEvent for DerelictShipSighting {
 fn spawn_derelict(
     mut commands: Commands,
     mut mr_triggered: MessageReader<RandomEventTriggered<DerelictShipSighting>>,
-    q_players: Query<(&Location, &Player)>,
+    q_players: Query<&Location, With<Player>>,
     loot: Res<Registry<LootTable>>,
-    mut nevw_notification: NettyMessageWriter<Notification>,
 ) {
     for ev in mr_triggered.read() {
         let context = &ev.context;
@@ -77,7 +77,7 @@ fn spawn_derelict(
         let Some(&near) = context.players.get(rand::random_range(0..context.players.len().max(1))) else {
             continue;
         };
-        let Ok((near_loc, _)) = q_players.get(near) else {
+        let Ok(near_loc) = q_players.get(near) else {
             continue;
         };
 
@@ -98,13 +98,6 @@ fn spawn_derelict(
             needs_loot,
             DerelictShip,
         ));
-
-        for (_, player) in context.players.iter().filter_map(|&p| q_players.get(p).ok()) {
-            nevw_notification.write(
-                Notification::info("Your scanners picked up a derelict ship nearby. There may be something left aboard."),
-                player.client_id(),
-            );
-        }
     }
 }
 

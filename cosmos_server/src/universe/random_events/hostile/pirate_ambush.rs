@@ -27,6 +27,8 @@ pub struct PirateAmbush;
 impl RandomEvent for PirateAmbush {
     const CATEGORY: RandomEventCategory = RandomEventCategory::Hostile;
     const WEIGHT: f32 = 1.0;
+    const TITLE: &'static str = "Pirate ambush";
+    const DESCRIPTION: &'static str = "Pirates have spotted you and are closing in!";
 
     type Param = Query<'static, 'static, &'static Location, (With<Pirate>, Without<MeltingDown>)>;
 

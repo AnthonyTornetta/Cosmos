@@ -1,6 +1,6 @@
 //! A merchant ship with a quest to offer approaches the players.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParamItem, prelude::*};
 use cosmos_core::{
     physics::location::{Location, SECTOR_DIMENSIONS},
     structure::shared::MeltingDown,
@@ -36,6 +36,8 @@ type ShipsQuery<T> = Query<'static, 'static, &'static Location, (With<T>, Withou
 impl RandomEvent for QuestNpcEncounter {
     const CATEGORY: RandomEventCategory = RandomEventCategory::Neutral;
     const WEIGHT: f32 = 1.0;
+    const TITLE: &'static str = "Merchant approaching";
+    const DESCRIPTION: &'static str = "A merchant ship is heading your way with a job to offer.";
 
     type Param = (ShipsQuery<MerchantFederation>, ShipsQuery<Pirate>);
 
@@ -43,13 +45,7 @@ impl RandomEvent for QuestNpcEncounter {
         settings.spawn_merchant_ships
     }
 
-    fn can_fire(
-        context: &RandomEventContext,
-        (q_merchants, q_pirates): &mut (
-            Query<&Location, (With<MerchantFederation>, Without<MeltingDown>)>,
-            Query<&Location, (With<Pirate>, Without<MeltingDown>)>,
-        ),
-    ) -> bool {
+    fn can_fire(context: &RandomEventContext, (q_merchants, q_pirates): &mut SystemParamItem<Self::Param>) -> bool {
         context.budget > 0
             && !q_merchants
                 .iter()
