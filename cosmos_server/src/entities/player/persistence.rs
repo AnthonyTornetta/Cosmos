@@ -8,7 +8,7 @@ use bevy_renet::RenetServer;
 use cosmos_core::{
     chat::ServerSendChatMessageMessage,
     economy::Credits,
-    ecs::sets::FixedUpdateSet,
+    ecs::{compute_totally_accurate_global_transform, sets::FixedUpdateSet},
     entities::{
         EntityId,
         health::{Health, MaxHealth},
@@ -417,6 +417,8 @@ fn finish_loading_player(
     mut nevw_send_chat_msg: NettyMessageWriter<ServerSendChatMessageMessage>,
     q_held_item: Query<&Inventory, With<HeldItemStack>>,
     q_children: Query<&Children>,
+    q_location: Query<&Location>,
+    q_trans: Query<(&Transform, Option<&ChildOf>)>,
 ) {
     for (player_entity, load_player, location, velocity, maybe_parent, trans) in q_player_finished_loading.iter() {
         info!("Completing player load for {}", load_player.name());
@@ -456,19 +458,36 @@ fn finish_loading_player(
 
         lobby.add_player(load_player.client_id(), player_entity);
 
-        let netty_body = NettyRigidBody::new(
-            Some(*velocity),
-            trans.map(|x| x.rotation).unwrap_or(Quat::IDENTITY),
-            NettyRigidBodyLocation::Absolute(*location),
-        );
+        // The player's parent is probably moving (and may not exist on the client yet), so send
+        // the player's position relative to it. Sending an absolute location here would place the
+        // player wherever the parent was when this was sent, not where it is once the client
+        // receives the parent.
+        //
+        // This is computed from the locations rather than the transform, since a freshly loaded
+        // player's transform has not been set from its location yet.
+        let netty_location = maybe_parent
+            .map(|p| p.parent())
+            .and_then(|parent| {
+                let parent_loc = q_location.get(parent).ok()?;
+                let parent_rot = compute_totally_accurate_global_transform(parent, &q_trans)?.rotation();
+                let offset = parent_rot.inverse() * (*location - *parent_loc).absolute_coords_f32();
+                Some(NettyRigidBodyLocation::Relative(offset, parent))
+            })
+            .unwrap_or(NettyRigidBodyLocation::Absolute(*location));
 
-        info!("Sending player create message for {} @ {}!", load_player.name(), *location);
+        let netty_body = NettyRigidBody::new(Some(*velocity), trans.map(|x| x.rotation).unwrap_or(Quat::IDENTITY), netty_location);
+
+        info!(
+            "Sending player create message for {} @ {} ({netty_location:?})!",
+            load_player.name(),
+            *location
+        );
         let msg = cosmos_encoder::serialize(&ServerReliableMessages::PlayerCreate {
             entity: player_entity,
-            parent: maybe_parent.map(|x| x.parent()),
             id: load_player.client_id(),
             name: load_player.name().into(),
             body: netty_body,
+            location: *location,
             render_distance: None,
         });
 

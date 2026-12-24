@@ -16,6 +16,7 @@ use super::coordinates::BlockCoordinate;
 pub mod pilot;
 pub mod ship_builder;
 pub mod ship_movement;
+pub mod speed;
 pub mod warp;
 
 #[derive(Component, Debug, Reflect, Clone, Copy, Serialize, Deserialize)]
@@ -60,6 +61,7 @@ pub(super) fn register(app: &mut App) {
     ship_movement::register(app);
     ship_builder::register(app);
     warp::register(app);
+    speed::register(app);
 
     app.register_type::<Ship>();
 }

@@ -26,7 +26,7 @@ use crate::{
         },
         constants::{NEGATIVE_COLOR, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_TEXT, POSITIVE_COLOR, SECTION_RADIUS},
         font::DefaultFont,
-        format::format_number,
+        format::format_power,
     },
 };
 
@@ -350,7 +350,7 @@ fn update_generation_stats(
         };
 
         let fuel = fuels.from_numeric_id(fuel_cons.fuel_id);
-        let text = format!("{} kW", format_number((fuel.multiplier * reactor.power_per_second()).round() as u64));
+        let text = format_power(fuel.multiplier * reactor.power_per_second());
         if txt.0 != text {
             txt.0 = text;
         }
