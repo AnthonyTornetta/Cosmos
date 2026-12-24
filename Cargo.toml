@@ -10,7 +10,7 @@ bevy = { version = "0.20", default-features = false, features = [
     "reflect_auto_register"
 ] }
 
-bevy_rapier3d = { git = "https://github.com/AnthonyTornetta/rapier", rev = "e43e7b1e83f1b5fb6233ed5b720c930380967bbd", default-features = false, features = [
+bevy_rapier3d = { git = "https://github.com/AnthonyTornetta/rapier", rev = "57aec1bfdae15035dcf99842f2b844d4de1fad9a", default-features = false, features = [
     "simd8",
     "serde-serialize",
     "dim3",
