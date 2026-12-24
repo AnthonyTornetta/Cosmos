@@ -8,7 +8,6 @@ use bevy_renet::RenetClient;
 use cosmos_core::{ecs::NeedsDespawned, state::GameState};
 
 use crate::{
-    asset::asset_loader::load_assets,
     input::inputs::{CosmosInputs, InputChecker, InputHandler},
     ui::friends::InviteFriendsUiBundle,
     window::setup::CursorFlagsSet,
@@ -21,7 +20,6 @@ use super::{
         panel::{BACKDROP_COLOR, backdrop, divider, menu_button, panel, panel_header, text_font},
         show_cursor::ShowCursor,
     },
-    constants::PANEL_TEXT,
     font::DefaultFont,
     settings::{NeedsSettingsAdded, SettingsCancelButtonMessage, SettingsDoneButtonMessage, SettingsMenuSet},
 };
@@ -30,7 +28,6 @@ use super::{
 struct PauseMenu;
 
 fn toggle_pause_menu(
-    load_friend_image: Res<LoadFriendImage>,
     mut commands: Commands,
     mut q_open_menus: Query<(Entity, &OpenMenu, &mut Visibility, Option<&mut Node>)>,
     q_pause_menu: Query<Entity, With<PauseMenu>>,
@@ -87,38 +84,12 @@ fn toggle_pause_menu(
                     p.spawn(menu_button(&font, "Settings", ButtonStyles::subtle()))
                         .observe(settings_clicked);
 
-                    // Icon + text, so this can't use the button's own text
-                    let (_, node) = menu_button(&font, "", ButtonStyles::subtle());
                     p.spawn((
                         Name::new("Invite Friends Button"),
-                        CosmosButton {
-                            button_styles: Some(ButtonStyles::subtle()),
-                            ..Default::default()
-                        },
-                        Node {
-                            column_gap: Val::Px(12.0),
-                            ..node
-                        },
+                        menu_button(&font, "Invite Friends", ButtonStyles::subtle()),
                     ))
                     .observe(|_: On<ButtonEvent>, mut commands: Commands| {
                         commands.spawn((Name::new("Steam Invite Friends UI"), InviteFriendsUiBundle::default()));
-                    })
-                    .with_children(|p| {
-                        p.spawn((
-                            ImageNode::new(load_friend_image.0.clone()),
-                            Node {
-                                width: Val::Px(28.0),
-                                height: Val::Px(28.0),
-                                ..Default::default()
-                            },
-                            Pickable::IGNORE,
-                        ));
-                        p.spawn((
-                            Text::new("Invite Friends"),
-                            text_font(&font, 22.0),
-                            TextColor(PANEL_TEXT),
-                            Pickable::IGNORE,
-                        ));
                     });
 
                     p.spawn(divider());
@@ -229,20 +200,8 @@ pub enum CloseMenusSet {
     CloseMenus,
 }
 
-#[derive(Resource)]
-struct LoadFriendImage(Handle<Image>);
-
 pub(super) fn register(app: &mut App) {
     app.configure_sets(Update, CloseMenusSet::CloseMenus);
-
-    load_assets::<Image, LoadFriendImage, 1>(
-        app,
-        GameState::Loading,
-        ["cosmos/images/ui/invite_friends.png"],
-        |mut commands, [handle]| {
-            commands.insert_resource(LoadFriendImage(handle.0));
-        },
-    );
 
     app.add_systems(
         Update,
