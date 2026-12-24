@@ -25,7 +25,7 @@ use cosmos_core::{
     },
 };
 
-use crate::persistence::WorldRoot;
+use crate::persistence::{WorldRoot, saving::LOCAL_TRANSLATION_KEY};
 
 use super::{PreviousSaveFileIdentifier, SaveFileIdentifier, SaveFileIdentifierType, SerializedData};
 
@@ -228,8 +228,8 @@ fn done_loading(query: Query<Entity, With<NeedsLoaded>>, mut commands: Commands)
     }
 }
 
-fn default_load(query: Query<(Entity, &SerializedData), With<NeedsLoaded>>, mut commands: Commands) {
-    for (ent, sd) in query.iter() {
+fn default_load(query: Query<(Entity, &SerializedData, Has<ChildOf>), With<NeedsLoaded>>, mut commands: Commands) {
+    for (ent, sd, has_parent) in query.iter() {
         let mut ecmds = commands.entity(ent);
 
         if let Ok(location) = sd.deserialize_data::<Location>("cosmos:location") {
@@ -245,7 +245,25 @@ fn default_load(query: Query<(Entity, &SerializedData), With<NeedsLoaded>>, mut 
             ecmds.insert(loading_distance);
         }
         if let Ok(rotation) = sd.deserialize_data::<Quat>("cosmos:rotation") {
-            ecmds.insert((Transform::from_rotation(rotation), SetPosition::Transform));
+            let local_translation = has_parent
+                .then(|| sd.deserialize_data::<Vec3>(LOCAL_TRANSLATION_KEY).ok())
+                .flatten();
+
+            if let Some(translation) = local_translation {
+                // Our parent may have been saved at a different time than us, so our saved location
+                // may not be where we were relative to it. Instead, position ourselves relative to
+                // it the same way we were when we were saved.
+                ecmds.insert((
+                    Transform {
+                        translation,
+                        rotation,
+                        ..Default::default()
+                    },
+                    SetPosition::Location,
+                ));
+            } else {
+                ecmds.insert((Transform::from_rotation(rotation), SetPosition::Transform));
+            }
         }
     }
 }

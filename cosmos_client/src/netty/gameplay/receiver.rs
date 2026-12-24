@@ -127,7 +127,7 @@ pub struct NetworkTick(pub u64);
 pub(crate) struct ClientReceiveGameplay;
 
 #[derive(Component, Debug)]
-/// A player who was created relative to a parent that isn't ready to carry them yet.
+/// A player who was created relative to a parent whose [`Location`] isn't known yet.
 ///
 /// Until they are attached to that parent, this player's [`Location`] is only an approximation.
 pub(crate) struct AwaitingParent {
@@ -136,16 +136,14 @@ pub(crate) struct AwaitingParent {
     rotation: Quat,
 }
 
-/// Attaches players to their parent once that parent can carry them.
+/// Attaches players to their parent once that parent's [`Location`] is known.
 ///
-/// The parent needs its [`Location`] so we know where it actually is now (it is typically a
-/// moving ship), and its rigid body: rapier moves children by their parent's [`Velocity`] but
-/// only corrects for that through parents with a rigid body, so a child of a parent with a
-/// [`Velocity`] but no rigid body gets permanently offset by its parent's movement.
+/// The parent is typically a moving ship, so its location when the player was created can't be
+/// trusted. Instead, wait until we know where it actually is before placing the player.
 fn attach_players_awaiting_parent(
     mut commands: Commands,
     q_awaiting: Query<(Entity, &AwaitingParent)>,
-    q_parent_ready: Query<(), (With<Location>, Or<(With<RapierRigidBodyHandle>, Without<Velocity>)>)>,
+    q_parent_ready: Query<(), With<Location>>,
 ) {
     for (entity, awaiting) in q_awaiting.iter() {
         if !q_parent_ready.contains(awaiting.parent) {

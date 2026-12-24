@@ -413,14 +413,28 @@ fn finish_loading_player(
     mut evw_player_join: MessageWriter<PlayerConnectedMessage>,
     mut evw_sync_registries: MessageWriter<SyncRegistriesMessage>,
     server_settings: Res<ServerSettings>,
-    q_player_finished_loading: Query<(Entity, &Player, &Location, &Velocity, Option<&ChildOf>, Option<&Transform>), Added<Player>>,
+    q_player_finished_loading: Query<
+        (
+            Entity,
+            &Player,
+            &Location,
+            &Velocity,
+            Option<&ChildOf>,
+            Option<&Transform>,
+            Option<&SetPosition>,
+        ),
+        Added<Player>,
+    >,
     mut nevw_send_chat_msg: NettyMessageWriter<ServerSendChatMessageMessage>,
     q_held_item: Query<&Inventory, With<HeldItemStack>>,
     q_children: Query<&Children>,
     q_location: Query<&Location>,
     q_trans: Query<(&Transform, Option<&ChildOf>)>,
 ) {
-    for (player_entity, load_player, location, velocity, maybe_parent, trans) in q_player_finished_loading.iter() {
+    for (player_entity, load_player, location, velocity, maybe_parent, trans, set_position) in q_player_finished_loading.iter() {
+        // If the player was loaded relative to its parent, its transform is what positions it.
+        let positioned_by_transform = matches!(set_position, Some(SetPosition::Location));
+
         info!("Completing player load for {}", load_player.name());
         let mut ecmds = commands.entity(player_entity);
 
@@ -437,8 +451,11 @@ fn finish_loading_player(
             ActiveEvents::COLLISION_EVENTS,
             Name::new(format!("Player ({})", load_player.name())),
             Anchor,
-            SetPosition::Transform,
         ));
+
+        if !positioned_by_transform {
+            ecmds.insert(SetPosition::Transform);
+        }
 
         if HeldItemStack::get_held_is_inventory(ecmds.id(), &q_children, &q_held_item).is_none() {
             error!("Missing held item inventory - inserting new one!");
@@ -463,11 +480,15 @@ fn finish_loading_player(
         // player wherever the parent was when this was sent, not where it is once the client
         // receives the parent.
         //
-        // This is computed from the locations rather than the transform, since a freshly loaded
-        // player's transform has not been set from its location yet.
+        // Unless the player was loaded relative to its parent, this is computed from the locations
+        // rather than the transform, since its transform has not been set from its location yet.
         let netty_location = maybe_parent
             .map(|p| p.parent())
             .and_then(|parent| {
+                if positioned_by_transform {
+                    return trans.map(|t| NettyRigidBodyLocation::Relative(t.translation, parent));
+                }
+
                 let parent_loc = q_location.get(parent).ok()?;
                 let parent_rot = compute_totally_accurate_global_transform(parent, &q_trans)?.rotation();
                 let offset = parent_rot.inverse() * (*location - *parent_loc).absolute_coords_f32();
