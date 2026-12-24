@@ -1,8 +1,12 @@
 //! A wrapper around ui components that will make them movable and have a title bar with a close button.
 
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 
-use crate::ui::{UiSystemSet, font::DefaultFont};
+use crate::ui::{
+    UiSystemSet,
+    constants::{CONTROL_RADIUS, PANEL_ACCENT, PANEL_INSET_BACKGROUND, PANEL_SELECTED, PANEL_TEXT},
+    font::DefaultFont,
+};
 
 use super::button::{ButtonEvent, CosmosButton};
 
@@ -20,9 +24,9 @@ pub enum SelectedTab {
 #[require(Node, SelectedTab)]
 /// A wrapper around ui components that will make them movable and have a title bar with a close button.
 pub struct TabbedView {
-    /// The background color of the view
+    /// The background color of the view (below the tabs). Defaults to transparent.
     pub view_background: BackgroundColor,
-    /// The background color of the tabs
+    /// The background color of the segmented control that holds the tabs
     pub tabs_background: BackgroundColor,
     /// The node the body of the tab views will use
     pub body_styles: Node,
@@ -31,8 +35,8 @@ pub struct TabbedView {
 impl Default for TabbedView {
     fn default() -> Self {
         Self {
-            view_background: BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
-            tabs_background: BackgroundColor(Srgba::hex("2D2D2D").unwrap().into()),
+            view_background: BackgroundColor(Color::NONE),
+            tabs_background: BackgroundColor(PANEL_INSET_BACKGROUND),
             body_styles: Default::default(),
         }
     }
@@ -77,14 +81,17 @@ fn add_tab_view(
                 .spawn((
                     Name::new("Tabs Bar"),
                     TabBar,
+                    // A segmented control, like the shop's Buy/Sell toggle
                     Node {
                         display: Display::Flex,
                         flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::Center,
+                        align_self: AlignSelf::FlexStart,
                         align_items: AlignItems::Center,
-                        width: Val::Percent(100.0),
-                        height: Val::Px(60.0),
-
+                        flex_shrink: 0.0,
+                        column_gap: Val::Px(4.0),
+                        padding: UiRect::all(Val::Px(4.0)),
+                        margin: UiRect::axes(Val::Px(24.0), Val::Px(16.0)),
+                        border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS + 2.0)),
                         ..default()
                     },
                     tabbed_view.tabs_background,
@@ -98,17 +105,20 @@ fn add_tab_view(
                                 text: Some((
                                     tab.header.clone(),
                                     TextFont {
-                                        font_size: FontSize::Px(24.0),
+                                        font_size: FontSize::Px(18.0),
                                         font: font.clone().into(),
                                         ..Default::default()
                                     },
-                                    Default::default(),
+                                    TextColor(PANEL_TEXT),
                                 )),
                                 ..Default::default()
                             },
                             Node {
-                                flex_grow: 1.0,
-                                height: Val::Percent(100.0),
+                                min_width: Val::Px(120.0),
+                                height: Val::Px(40.0),
+                                padding: UiRect::horizontal(Val::Px(14.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                                 ..Default::default()
                             },
                         ));
@@ -119,9 +129,7 @@ fn add_tab_view(
                             SelectedTab::Default => idx == 0,
                             SelectedTab::Tab(t) => &tab.header == t,
                         };
-                        if selected {
-                            ecmds.insert(BackgroundColor(css::GREY.into()));
-                        }
+                        ecmds.insert(tab_colors(selected));
                     }
                 });
 
@@ -133,6 +141,7 @@ fn add_tab_view(
                         TabbedViewBody,
                         Node {
                             flex_grow: 1.0,
+                            min_height: Val::Px(0.0),
                             ..tabbed_view.body_styles.clone()
                         },
                     ))
@@ -162,12 +171,21 @@ fn add_tab_view(
     }
 }
 
+/// The background + border of a tab's button
+fn tab_colors(selected: bool) -> (BackgroundColor, BorderColor) {
+    if selected {
+        (BackgroundColor(PANEL_SELECTED), BorderColor::all(PANEL_ACCENT))
+    } else {
+        (BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))
+    }
+}
+
 fn on_change_selected(
     q_changed_selected: Query<(&SelectedTab, &Children), (With<TabbedView>, Changed<SelectedTab>)>,
     mut q_tab: Query<(&Tab, &mut Node)>,
     q_tab_bar: Query<&Children, With<TabBar>>,
     q_tabbed_body: Query<&Children, With<TabbedViewBody>>,
-    mut q_bg_color: Query<&mut BackgroundColor>,
+    mut q_colors: Query<(&mut BackgroundColor, &mut BorderColor)>,
 ) {
     for (selected_tab, children) in q_changed_selected.iter() {
         let Some(tabbed_bar_children) = children.iter().flat_map(|x| q_tab_bar.get(x)).next() else {
@@ -189,16 +207,9 @@ fn on_change_selected(
                 SelectedTab::Tab(t) => t == &tab.header,
             };
 
-            if selected {
-                node.display = Display::Flex;
-                if let Ok(mut bg) = q_bg_color.get_mut(tab_ent) {
-                    bg.0 = css::GREY.into();
-                }
-            } else {
-                node.display = Display::None;
-                if let Ok(mut bg) = q_bg_color.get_mut(tab_ent) {
-                    bg.0 = Color::NONE;
-                }
+            node.display = if selected { Display::Flex } else { Display::None };
+            if let Ok((mut bg, mut border)) = q_colors.get_mut(tab_ent) {
+                (*bg, *border) = tab_colors(selected);
             }
 
             first = false;

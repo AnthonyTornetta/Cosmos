@@ -44,7 +44,7 @@ impl DefaultPersistentComponent for ReactorActive {}
 
 fn handle_block_event(
     mut interact_events: MessageReader<Cancellable<BlockInteractMessage>>,
-    s_query: Query<&Structure>,
+    s_query: Query<(&Structure, Option<&Reactors>)>,
     blocks: Res<Registry<Block>>,
     q_player: Query<&Player>,
     mut nevw: NettyMessageWriter<OpenReactorMessage>,
@@ -58,7 +58,7 @@ fn handle_block_event(
             continue;
         };
 
-        let Ok(structure) = s_query.get(s_block.structure()) else {
+        let Ok((structure, reactors)) = s_query.get(s_block.structure()) else {
             continue;
         };
 
@@ -69,7 +69,20 @@ fn handle_block_event(
         let block_id = s_block.block_id(structure);
 
         if block_id == block.id() {
-            nevw.write(OpenReactorMessage(s_block), player.client_id());
+            let already_formed = reactors.is_some_and(|r| r.iter().any(|c| *c == s_block.coords()));
+            let invalid_reason = if already_formed {
+                None
+            } else {
+                super::reactor_invalid_reason(structure, s_block.coords(), &blocks).map(String::from)
+            };
+
+            nevw.write(
+                OpenReactorMessage {
+                    block: s_block,
+                    invalid_reason,
+                },
+                player.client_id(),
+            );
         }
     }
 }

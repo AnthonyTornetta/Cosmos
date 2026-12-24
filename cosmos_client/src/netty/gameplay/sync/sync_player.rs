@@ -15,11 +15,12 @@ use cosmos_core::{
     state::GameState,
 };
 
-use crate::rendering::MainCamera;
+use crate::{netty::gameplay::receiver::AwaitingParent, rendering::MainCamera};
 
 fn send_position(
     mut client: ResMut<RenetClient>,
-    q_player: Query<(&Velocity, &Transform, &Location, Option<&ChildOf>), With<LocalPlayer>>,
+    // Until we are attached to our parent, the server knows our position better than we do.
+    q_player: Query<(&Velocity, &Transform, &Location, Option<&ChildOf>), (With<LocalPlayer>, Without<AwaitingParent>)>,
     camera_query: Query<&Transform, With<MainCamera>>,
     netty_mapping: Res<NetworkMapping>,
 ) {

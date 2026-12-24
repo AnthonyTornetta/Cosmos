@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css, ecs::relationship::RelatedSpawnerCommands, prelude::*};
+use bevy::{ecs::relationship::RelatedSpawnerCommands, prelude::*};
 use cosmos_core::{
     faction::{
         Faction, FactionId, Factions,
@@ -10,7 +10,8 @@ use cosmos_core::{
 };
 
 use crate::ui::{
-    components::button::{ButtonEvent, CosmosButton},
+    components::button::{ButtonEvent, ButtonStyles, CosmosButton},
+    constants::{CONTROL_RADIUS, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_TEXT, SECTION_RADIUS},
     font::DefaultFont,
 };
 
@@ -39,68 +40,76 @@ fn render_ui(
 ) {
     let faction = q_faction.get(ship_ent).ok().and_then(|x| factions.from_id(x));
 
-    let faction_text = if let Some(f) = faction {
-        format!("Faction: {}", f.name())
-    } else {
-        "No Faction".to_owned()
+    let text_font = |size: f32| TextFont {
+        font: font.get().into(),
+        font_size: FontSize::Px(size),
+        ..Default::default()
     };
 
     p.spawn(Node {
-        flex_grow: 1.0,
         flex_direction: FlexDirection::Column,
-        margin: UiRect::all(Val::Px(15.0)),
+        padding: UiRect::new(Val::Px(24.0), Val::Px(24.0), Val::Px(0.0), Val::Px(24.0)),
         ..Default::default()
     })
     .with_children(|p| {
         p.spawn((
-            Name::new("Faction Text"),
-            Text::new(faction_text),
-            TextFont {
-                font_size: FontSize::Px(24.0),
-                font: font.get().into(),
-                ..Default::default()
-            },
+            Name::new("Faction"),
+            BackgroundColor(PANEL_INSET_BACKGROUND),
             Node {
-                margin: UiRect::bottom(Val::Px(5.0)),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(16.0),
+                padding: UiRect::all(Val::Px(16.0)),
+                border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                 ..Default::default()
             },
-        ));
+        ))
+        .with_children(|p| {
+            p.spawn(Node {
+                flex_grow: 1.0,
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                ..Default::default()
+            })
+            .with_children(|p| {
+                p.spawn((Text::new("Faction"), text_font(16.0), TextColor(PANEL_MUTED_TEXT)));
+                p.spawn((
+                    Name::new("Faction Text"),
+                    Text::new(faction.map(|f| f.name().to_owned()).unwrap_or_else(|| "None".to_owned())),
+                    text_font(22.0),
+                    TextColor(if faction.is_some() { PANEL_TEXT } else { PANEL_MUTED_TEXT }),
+                ));
+            });
 
-        if let Some(local_faction) = local_faction {
-            p.spawn((
-                Name::new("Faction Button"),
-                BackgroundColor(css::DARK_GREY.into()),
-                CosmosButton {
-                    text: Some((
-                        if faction.map(|x| x.id() == local_faction.id()).unwrap_or(false) {
-                            "Remove Faction".into()
+            if let Some(local_faction) = local_faction {
+                let in_local_faction = faction.map(|x| x.id() == local_faction.id()).unwrap_or(false);
+
+                p.spawn((
+                    Name::new("Faction Button"),
+                    CosmosButton {
+                        text: Some((
+                            if in_local_faction { "Remove Faction" } else { "Set Faction" }.into(),
+                            text_font(18.0),
+                            TextColor(PANEL_TEXT),
+                        )),
+                        button_styles: Some(if in_local_faction {
+                            ButtonStyles::subtle()
                         } else {
-                            "Set Faction".into()
-                        },
-                        TextFont {
-                            font: font.get().into(),
-                            font_size: FontSize::Px(24.0),
-                            ..Default::default()
-                        },
-                        default(),
-                    )),
-                    ..Default::default()
-                },
-                Node {
-                    width: Val::Px(300.0),
-                    height: Val::Px(60.0),
-                    margin: UiRect::bottom(Val::Px(5.0)),
-                    ..Default::default()
-                },
-                FactionButton { ship_ent },
-                TextFont {
-                    font_size: FontSize::Px(24.0),
-                    font: font.get().into(),
-                    ..Default::default()
-                },
-            ))
-            .observe(on_change_faction);
-        }
+                            ButtonStyles::primary()
+                        }),
+                        ..Default::default()
+                    },
+                    Node {
+                        height: Val::Px(44.0),
+                        padding: UiRect::horizontal(Val::Px(18.0)),
+                        flex_shrink: 0.0,
+                        border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+                        ..Default::default()
+                    },
+                    FactionButton { ship_ent },
+                ))
+                .observe(on_change_faction);
+            }
+        });
     });
 }
 

@@ -5,12 +5,14 @@
 use bevy::picking::hover::PickingInteraction;
 
 use bevy::{
-    color::palettes::css,
     prelude::*,
     window::{PrimaryWindow, Window},
 };
 
-use crate::ui::UiSystemSet;
+use crate::ui::{
+    UiSystemSet,
+    constants::{PANEL_ACCENT, PANEL_TEXT},
+};
 
 use super::{Disabled, show_cursor::any_open_menus};
 
@@ -76,9 +78,9 @@ pub struct SliderStyles {
 impl Default for Slider {
     fn default() -> Self {
         Self {
-            background_color: css::RED.into(),
-            foreground_color: css::GRAY.into(),
-            square_color: css::AQUAMARINE.into(),
+            background_color: Color::srgba(0.0, 0.0, 0.0, 0.4),
+            foreground_color: PANEL_ACCENT,
+            square_color: PANEL_TEXT,
             min: 0,
             max: 100,
             slider_styles: Default::default(),
@@ -86,6 +88,10 @@ impl Default for Slider {
         }
     }
 }
+
+#[derive(Component, Default, PartialEq, Eq)]
+/// True while the user is dragging this slider (from pressing on it until the mouse is released)
+struct SliderDragging(bool);
 
 #[derive(Component)]
 struct SliderProgressEntites {
@@ -115,59 +121,71 @@ fn on_add_slider(mut commands: Commands, mut q_added_slider: Query<(Entity, &mut
         let mut square_entity = None;
         let mut empty_bar_entity = None;
 
-        commands.entity(ent).insert(PickingInteraction::default()).with_children(|p| {
-            empty_bar_entity = Some(
-                p.spawn((
-                    BackgroundColor(slider.background_color),
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Px(slider.height),
-                        margin: UiRect {
-                            left: Val::Px(X_MARGIN),
-                            right: Val::Px(X_MARGIN),
-                            top: Val::Px(Y_MARGIN),
-                            bottom: Val::Px(Y_MARGIN),
+        commands
+            .entity(ent)
+            .insert((PickingInteraction::default(), SliderDragging::default()))
+            .with_children(|p| {
+                empty_bar_entity = Some(
+                    p.spawn((
+                        // The slider itself handles every click - its parts shouldn't steal them
+                        Pickable::IGNORE,
+                        BackgroundColor(slider.background_color),
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(slider.height),
+                            border_radius: BorderRadius::MAX,
+                            margin: UiRect {
+                                left: Val::Px(X_MARGIN),
+                                right: Val::Px(X_MARGIN),
+                                top: Val::Px(Y_MARGIN),
+                                bottom: Val::Px(Y_MARGIN),
+                            },
+                            ..Default::default()
                         },
-                        ..Default::default()
-                    },
-                ))
-                .with_children(|p| {
-                    let percent_selected = slider_percent(slider, slider_value);
+                    ))
+                    .with_children(|p| {
+                        let percent_selected = slider_percent(slider, slider_value);
 
-                    let square_size = slider.height + BASE_SQUARE_SIZE;
+                        let square_size = slider.height + BASE_SQUARE_SIZE;
 
-                    bar_entity = Some(
-                        p.spawn((
-                            Name::new("Slider bar"),
-                            BackgroundColor(slider.foreground_color),
-                            Node {
-                                width: Val::Percent(percent_selected),
-                                height: Val::Percent(100.0),
-                                ..Default::default()
-                            },
-                        ))
-                        .id(),
-                    );
+                        bar_entity = Some(
+                            p.spawn((
+                                Name::new("Slider bar"),
+                                Pickable::IGNORE,
+                                BackgroundColor(slider.foreground_color),
+                                Node {
+                                    width: Val::Percent(percent_selected),
+                                    height: Val::Percent(100.0),
+                                    border_radius: BorderRadius::MAX,
+                                    ..Default::default()
+                                },
+                            ))
+                            .id(),
+                        );
 
-                    square_entity = Some(
-                        p.spawn((
-                            Name::new("Slider square"),
-                            BackgroundColor(slider.square_color),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width: Val::Px(square_size),
-                                height: Val::Px(square_size),
-                                left: Val::Px(-BASE_SQUARE_SIZE),
-                                top: Val::Px(-BASE_SQUARE_SIZE / 2.0),
-                                ..Default::default()
-                            },
-                        ))
-                        .id(),
-                    );
-                })
-                .id(),
-            );
-        });
+                        square_entity = Some(
+                            p.spawn((
+                                Name::new("Slider square"),
+                                Pickable::IGNORE,
+                                BackgroundColor(slider.square_color),
+                                BorderColor::all(slider.foreground_color),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    width: Val::Px(square_size),
+                                    height: Val::Px(square_size),
+                                    border: UiRect::all(Val::Px(3.0)),
+                                    border_radius: BorderRadius::MAX,
+                                    left: Val::Px(-BASE_SQUARE_SIZE),
+                                    top: Val::Px(-BASE_SQUARE_SIZE / 2.0),
+                                    ..Default::default()
+                                },
+                            ))
+                            .id(),
+                        );
+                    })
+                    .id(),
+                );
+            });
 
         commands.entity(ent).insert(SliderProgressEntites {
             bar_entity: bar_entity.expect("Set above"),
@@ -177,12 +195,33 @@ fn on_add_slider(mut commands: Commands, mut q_added_slider: Query<(Entity, &mut
     }
 }
 
+/// The slider's track (where the square can move) in logical pixels
+fn track_bounds(node: &ComputedNode, g_trans: &UiGlobalTransform) -> Rect {
+    let inv = node.inverse_scale_factor();
+    let mut bounds = Rect::from_center_size(g_trans.translation * inv, node.size() * inv);
+    bounds.min.x += X_MARGIN;
+    bounds.max.x -= X_MARGIN;
+    bounds
+}
+
+fn value_at(slider: &Slider, track: Rect, cursor_x: f32) -> i64 {
+    if cursor_x <= track.min.x {
+        slider.min
+    } else if cursor_x >= track.max.x {
+        slider.max
+    } else {
+        (((cursor_x - track.min.x) / (track.max.x - track.min.x)) * (slider.max as f32 - slider.min as f32) + slider.min as f32).round()
+            as i64
+    }
+}
+
 fn on_interact_slider(
     mut q_sliders: Query<
         (
-            Ref<PickingInteraction>,
+            &PickingInteraction,
             &Slider,
             &mut SliderValue,
+            &mut SliderDragging,
             &ComputedNode,
             &UiGlobalTransform,
             &SliderProgressEntites,
@@ -191,53 +230,44 @@ fn on_interact_slider(
     >,
     mut q_bg_color: Query<&mut BackgroundColor>,
     q_windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
 ) {
-    for (interaction, slider, mut slider_value, node, g_trans, progress_entities) in q_sliders.iter_mut() {
-        if *interaction == PickingInteraction::Pressed {
-            let Ok(window) = q_windows.single() else {
-                continue;
-            };
+    let cursor_pos = q_windows.single().ok().and_then(|w| w.cursor_position());
 
-            let Some(cursor_pos) = window.cursor_position() else {
-                continue;
-            };
+    for (interaction, slider, mut slider_value, mut dragging, node, g_trans, progress_entities) in q_sliders.iter_mut() {
+        // Start dragging when pressed on the slider, and keep dragging (even if the cursor leaves
+        // the slider) until the mouse is released.
+        let now_dragging = if mouse.just_pressed(MouseButton::Left) {
+            *interaction != PickingInteraction::None
+        } else {
+            dragging.0 && mouse.pressed(MouseButton::Left)
+        };
+        dragging.set_if_neq(SliderDragging(now_dragging));
 
-            let t = g_trans.translation;
-            let mut slider_bounds = Rect::from_center_size(t, node.size());
-
-            // let mut slider_bounds = Rect::node.physical_rect(g_trans, 1.0, ui_scale.0);
-            slider_bounds.min.x += X_MARGIN;
-            slider_bounds.max.x -= X_MARGIN;
-
-            slider_value.0 = if cursor_pos.x <= slider_bounds.min.x {
-                slider.min
-            } else if cursor_pos.x >= slider_bounds.max.x {
-                slider.max
-            } else {
-                (((cursor_pos.x - slider_bounds.min.x) / (slider_bounds.max.x - slider_bounds.min.x))
-                    * ((slider.max) as f32 - slider.min as f32)
-                    + slider.min as f32)
-                    .round() as i64
-            };
+        if now_dragging && let Some(cursor_pos) = cursor_pos {
+            let new_value = value_at(slider, track_bounds(node, g_trans), cursor_pos.x);
+            if slider_value.0 != new_value {
+                slider_value.0 = new_value;
+            }
         }
 
-        if interaction.is_changed()
-            && let Some(slider_styles) = &slider.slider_styles
-        {
-            if let Ok(mut bg_color) = q_bg_color.get_mut(progress_entities.empty_bar_entity) {
-                bg_color.0 = match *interaction {
-                    PickingInteraction::None => slider.background_color,
-                    PickingInteraction::Hovered => slider_styles.hover_background_color,
-                    PickingInteraction::Pressed => slider_styles.press_background_color,
-                };
-            }
-            if let Ok(mut bg_color) = q_bg_color.get_mut(progress_entities.bar_entity) {
-                bg_color.0 = match *interaction {
-                    PickingInteraction::None => slider.foreground_color,
-                    PickingInteraction::Hovered => slider_styles.hover_foreground_color,
-                    PickingInteraction::Pressed => slider_styles.press_foreground_color,
-                };
-            }
+        let Some(slider_styles) = &slider.slider_styles else {
+            continue;
+        };
+
+        let (background, foreground) = if now_dragging {
+            (slider_styles.press_background_color, slider_styles.press_foreground_color)
+        } else if *interaction != PickingInteraction::None {
+            (slider_styles.hover_background_color, slider_styles.hover_foreground_color)
+        } else {
+            (slider.background_color, slider.foreground_color)
+        };
+
+        if let Ok(mut bg_color) = q_bg_color.get_mut(progress_entities.empty_bar_entity) {
+            bg_color.set_if_neq(BackgroundColor(background));
+        }
+        if let Ok(mut bg_color) = q_bg_color.get_mut(progress_entities.bar_entity) {
+            bg_color.set_if_neq(BackgroundColor(foreground));
         }
     }
 }
@@ -258,11 +288,9 @@ fn on_change_value(
             continue;
         };
 
-        let t = g_trans.translation;
-        let slider_bounds = Rect::from_center_size(t, node.size());
-        let slider_actual_width = slider_bounds.size().x - X_MARGIN * 2.0;
+        let track_width = track_bounds(node, g_trans).width();
 
-        style.left = Val::Px(slider_actual_width * slider_percent(slider, slider_value) - BASE_SQUARE_SIZE);
+        style.left = Val::Px(track_width * slider_percent(slider, slider_value) - BASE_SQUARE_SIZE);
     }
 }
 
@@ -305,4 +333,24 @@ pub(super) fn register(app: &mut App) {
     )
     .register_type::<SliderValue>()
     .register_type::<Slider>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_at_clamps_and_rounds_along_the_track() {
+        let slider = Slider {
+            min: 10,
+            max: 20,
+            ..Default::default()
+        };
+        let track = Rect::new(100.0, 0.0, 200.0, 10.0);
+
+        assert_eq!(value_at(&slider, track, 50.0), 10);
+        assert_eq!(value_at(&slider, track, 150.0), 15);
+        assert_eq!(value_at(&slider, track, 156.0), 16);
+        assert_eq!(value_at(&slider, track, 500.0), 20);
+    }
 }

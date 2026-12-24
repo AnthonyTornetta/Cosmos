@@ -8,6 +8,7 @@ pub mod crosshair;
 pub mod debug_info_display;
 mod focus_cam;
 pub mod font;
+pub mod format;
 pub mod friends;
 pub mod hide;
 pub mod hotbar;

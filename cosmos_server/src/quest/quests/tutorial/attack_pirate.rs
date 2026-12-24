@@ -13,7 +13,8 @@ use crate::{
     quest::QuestsSet,
     universe::{
         UniverseSystems,
-        spawners::pirate::{NextPirateSpawn, Pirate},
+        random_events::{EventPacing, hostile::pirate_ambush::PirateAmbush},
+        spawners::pirate::Pirate,
     },
 };
 
@@ -44,12 +45,12 @@ fn register_quest(mut quests: ResMut<Registry<Quest>>, items: Res<Registry<Item>
 fn on_change_tutorial_state(
     mut commands: Commands,
     mut q_quests: Query<
-        (Entity, &mut OngoingQuests, &TutorialState, &mut NextPirateSpawn),
+        (Entity, &mut OngoingQuests, &TutorialState, &mut EventPacing),
         Or<(Changed<TutorialState>, (Added<OngoingQuests>, With<TutorialState>))>,
     >,
     quests: Res<Registry<Quest>>,
 ) {
-    for (ent, mut ongoing_quests, tutorial_state, mut next_pirate_spawn) in q_quests.iter_mut() {
+    for (ent, mut ongoing_quests, tutorial_state, mut event_pacing) in q_quests.iter_mut() {
         if *tutorial_state != TutorialState::Fight {
             continue;
         }
@@ -77,7 +78,7 @@ fn on_change_tutorial_state(
         let q_id = ongoing_quests.start_quest(main_quest);
 
         // This will spawn a pirate as soon as they enter a danger zone
-        next_pirate_spawn.spawn_now();
+        event_pacing.force_next::<PirateAmbush>();
 
         commands.entity(ent).insert(ActiveQuest(q_id));
     }

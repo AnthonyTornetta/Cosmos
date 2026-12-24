@@ -2,13 +2,14 @@
 
 use crate::ui::{
     components::{
-        button::{ButtonEvent, CosmosButton},
-        modal::{Modal, ModalBody},
+        button::{ButtonEvent, ButtonStyles},
+        modal::{Modal, ModalBody, modal_button, modal_button_row},
     },
+    constants::PANEL_TEXT,
     font::DefaultFont,
 };
 
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 use cosmos_core::ecs::NeedsDespawned;
 
 #[derive(Default)]
@@ -39,49 +40,19 @@ fn on_add_confirm_modal(
 ) {
     for (modal_ent, modal, modal_body) in q_text_modal.iter() {
         commands.entity(modal_body.0).with_children(|p| {
-            p.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                ..Default::default()
-            })
-            .with_children(|p| {
-                p.spawn((
-                    Text::new(modal.prompt.clone()),
-                    TextFont {
-                        font: font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                    Node {
-                        flex_grow: 1.0,
-                        margin: UiRect::all(Val::Px(10.0)),
-                        ..Default::default()
-                    },
-                ));
+            p.spawn((
+                Text::new(modal.prompt.clone()),
+                TextFont {
+                    font: font.get().into(),
+                    font_size: FontSize::Px(20.0),
+                    ..Default::default()
+                },
+                TextColor(PANEL_TEXT),
+            ));
 
-                p.spawn(Node { ..Default::default() }).with_children(|p| match modal.buttons {
-                    TextModalButtons::YesNo => {
-                        p.spawn((
-                            ModalEntity(modal_ent),
-                            CosmosButton {
-                                text: Some((
-                                    "No".into(),
-                                    TextFont {
-                                        font_size: FontSize::Px(24.0),
-                                        font: font.get().into(),
-                                        ..Default::default()
-                                    },
-                                    Default::default(),
-                                )),
-                                ..Default::default()
-                            },
-                            Node {
-                                flex_grow: 1.0,
-                                padding: UiRect::all(Val::Px(8.0)),
-                                ..Default::default()
-                            },
-                            BackgroundColor(css::DARK_GREY.into()),
-                        ))
+            p.spawn(modal_button_row()).with_children(|p| match modal.buttons {
+                TextModalButtons::YesNo => {
+                    p.spawn((ModalEntity(modal_ent), modal_button(&font, "No", ButtonStyles::subtle())))
                         .observe(|ev: On<ButtonEvent>, q_value: Query<&ModalEntity>, mut commands: Commands| {
                             let modal_ent = q_value.get(ev.0).expect("Missing modal entity?");
                             commands
@@ -93,27 +64,7 @@ fn on_add_confirm_modal(
                                 .insert(NeedsDespawned);
                         });
 
-                        p.spawn((
-                            BackgroundColor(css::AQUA.into()),
-                            ModalEntity(modal_ent),
-                            CosmosButton {
-                                text: Some((
-                                    "Yes".into(),
-                                    TextFont {
-                                        font_size: FontSize::Px(24.0),
-                                        font: font.get().into(),
-                                        ..Default::default()
-                                    },
-                                    TextColor(css::BLACK.into()),
-                                )),
-                                ..Default::default()
-                            },
-                            Node {
-                                flex_grow: 1.0,
-                                padding: UiRect::all(Val::Px(8.0)),
-                                ..Default::default()
-                            },
-                        ))
+                    p.spawn((ModalEntity(modal_ent), modal_button(&font, "Yes", ButtonStyles::primary())))
                         .observe(|ev: On<ButtonEvent>, q_value: Query<&ModalEntity>, mut commands: Commands| {
                             let modal_ent = q_value.get(ev.0).expect("Missing input?");
                             commands
@@ -124,8 +75,7 @@ fn on_add_confirm_modal(
                                 })
                                 .insert(NeedsDespawned);
                         });
-                    }
-                });
+                }
             });
         });
     }

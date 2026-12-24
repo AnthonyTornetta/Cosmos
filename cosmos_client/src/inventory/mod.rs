@@ -4,14 +4,14 @@
 
 use bevy::picking::hover::PickingInteraction;
 use bevy::ui_widgets::TextInput as TextInputNode;
-use bevy::{color::palettes::css, input_focus::InputFocus, prelude::*, window::PrimaryWindow};
+use bevy::{input_focus::InputFocus, prelude::*, window::PrimaryWindow};
 use bevy_renet::RenetClient;
 use cosmos_core::{
     block::{
         block_events::BlockMessagesSet,
         data::{BlockData, BlockDataIdentifier},
     },
-    creative::{CreativeTrashHeldItem, GrabCreativeItemMessage},
+    creative::{CreativeItemDestination, CreativeTrashHeldItem, GrabCreativeItemMessage},
     ecs::NeedsDespawned,
     entities::player::creative::Creative,
     inventory::{
@@ -37,11 +37,14 @@ use crate::{
     ui::{
         OpenMenu, UiSystemSet,
         components::{
-            button::{ButtonEvent, CosmosButton},
+            button::{ButtonEvent, ButtonStyles, CosmosButton},
             scrollable_container::ScrollBox,
             show_cursor::no_open_menus,
-            text_input::{InputType, InputValue, TextInput},
+            text_input::{InputType, InputValue, PlaceholderText, TextInput},
             window::{GuiWindow, GuiWindowTitleBar, UiWindowSystemSet},
+        },
+        constants::{
+            CONTROL_RADIUS, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_RADIUS, PANEL_SELECTED, PANEL_TEXT,
         },
         font::DefaultFont,
         item_renderer::{CustomHoverTooltip, NoHoverTooltip, RenderItem},
@@ -139,7 +142,25 @@ impl CustomInventoryRender {
     pub fn new(slots: Vec<(usize, Entity)>) -> Self {
         Self { slots }
     }
+
+    /// An outlined node to use as a `slot_entity`, so the slot stands out in a block's menu.
+    pub fn slot_frame() -> impl Bundle {
+        (
+            BorderColor::all(PANEL_ACCENT.with_alpha(0.6)),
+            Node {
+                width: Val::Px(INVENTORY_SLOTS_DIMS + SLOT_FRAME_BORDER * 2.0),
+                height: Val::Px(INVENTORY_SLOTS_DIMS + SLOT_FRAME_BORDER * 2.0),
+                flex_shrink: 0.0,
+                border: UiRect::all(Val::Px(SLOT_FRAME_BORDER)),
+                border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS + SLOT_FRAME_BORDER)),
+                ..Default::default()
+            },
+        )
+    }
 }
+
+/// Thickness of the outline from [`CustomInventoryRender::slot_frame`]
+const SLOT_FRAME_BORDER: f32 = 2.0;
 
 #[derive(Component, Debug, Clone)]
 /// Add this to an inventory you want displayed, and remove this component when you want to hide the inventory
@@ -262,7 +283,7 @@ fn toggle_inventory_rendering(
         let font = asset_server.load("fonts/PixeloidSans.ttf");
 
         let text_style = TextFont {
-            font_size: FontSize::Px(22.0),
+            font_size: FontSize::Px(QUANTITY_FONT_SIZE),
             font: font.clone().into(),
             ..Default::default()
         };
@@ -282,9 +303,7 @@ fn toggle_inventory_rendering(
             InventoryNeedsDisplayed::Normal(needs_displayed_side) => needs_displayed_side,
         };
 
-        let inventory_border_size = 2.0;
         let n_slots_per_row: usize = 9;
-        let slot_size = 64.0;
         let scrollbar_width = 15.0;
 
         let (left, right) = if *needs_displayed_side == InventorySide::Right {
@@ -293,29 +312,29 @@ fn toggle_inventory_rendering(
             (Val::Px(100.0), Val::Auto)
         };
 
-        let width = n_slots_per_row as f32 * slot_size + inventory_border_size * 2.0 + scrollbar_width;
+        let grid_width = n_slots_per_row as f32 * INVENTORY_SLOTS_DIMS + (n_slots_per_row - 1) as f32 * SLOT_GAP;
+        let width = grid_width + scrollbar_width + BODY_PADDING * 2.0 + 4.0;
 
         let priority_slots = inventory.priority_slots();
 
-        let border_color = BorderColor::all(Srgba::hex("222222").unwrap());
-
-        let non_hotbar_height = (((inventory.len() as f32 - inventory.priority_slots().map(|x| x.len()).unwrap_or(0) as f32) / 9.0).ceil()
-            * INVENTORY_SLOTS_DIMS)
-            .min(MAX_INVENTORY_HEIGHT_PX);
+        let non_hotbar_rows =
+            ((inventory.len() as f32 - priority_slots.as_ref().map(|x| x.len()).unwrap_or(0) as f32) / n_slots_per_row as f32).ceil();
+        let non_hotbar_height = (non_hotbar_rows * (INVENTORY_SLOTS_DIMS + SLOT_GAP) - SLOT_GAP).min(MAX_INVENTORY_HEIGHT_PX);
 
         let inv_ent = commands
             .spawn((
                 Name::new("Rendered Inventory"),
                 RenderedInventory { inventory_holder },
                 OpenMenu::new(0),
-                BorderColor::all(Color::BLACK),
                 GuiWindow {
                     title: inventory.name().into(),
                     body_styles: Node {
                         flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0),
+                        padding: UiRect::all(Val::Px(BODY_PADDING)),
                         ..Default::default()
                     },
-                    window_background: BackgroundColor(border_color.left),
+                    ..Default::default()
                 },
                 Node {
                     position_type: PositionType::Absolute,
@@ -323,7 +342,6 @@ fn toggle_inventory_rendering(
                     left,
                     top: Val::Px(100.0),
                     width: Val::Px(width),
-                    border: UiRect::all(Val::Px(inventory_border_size)),
                     ..default()
                 },
             ))
@@ -336,14 +354,16 @@ fn toggle_inventory_rendering(
                         Name::new("Search Bar"),
                         GuiWindowTitleBar,
                         InventorySearchBar,
-                        BackgroundColor(border_color.left),
-                        BorderColor::all(css::GREY),
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
+                        BorderColor::all(PANEL_DIVIDER),
+                        TextColor(PANEL_TEXT),
+                        PlaceholderText::from("Search items..."),
                         Node {
                             display: Display::None,
                             flex_grow: 1.0,
-                            padding: UiRect::all(Val::Px(5.0)),
+                            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
                             border: UiRect::all(Val::Px(1.0)),
-                            margin: UiRect::horizontal(Val::Px(10.0)),
+                            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                             ..Default::default()
                         },
                         TextInput {
@@ -357,96 +377,52 @@ fn toggle_inventory_rendering(
                         },
                     ));
 
-                    p.spawn((
-                        Name::new("Creative Tabs Right"),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(width - inventory_border_size * 2.0),
-                            width: Val::Px(64.0),
-                            flex_direction: FlexDirection::Column,
-                            border: UiRect::new(Val::Px(0.0), Val::Px(2.0), Val::Px(2.0), Val::Px(2.0)),
-                            ..Default::default()
-                        },
-                        BorderColor::all(css::BLACK),
-                    ))
-                    .with_children(|p| {
-                        let storage_id = items.from_id("cosmos:shop").map(|x| x.id()).unwrap_or_default();
-
-                        p.spawn((
-                            RenderItem { item_id: storage_id },
-                            CustomHoverTooltip::new("Search"),
-                            Name::new("Search Button"),
-                            Node {
-                                width: Val::Px(64.0),
-                                height: Val::Px(64.0),
-                                ..Default::default()
-                            },
-                            ItemCategoryMarker::Search,
-                            CosmosButton { ..Default::default() },
-                            BackgroundColor(Srgba::hex("2D2D2D").unwrap().into()),
-                        ))
-                        .observe(on_click_creative_category);
-                    });
-
-                    p.spawn((
-                        Name::new("Creative Tabs"),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(-64.0),
-                            width: Val::Px(64.0),
-                            flex_direction: FlexDirection::Column,
-                            border: UiRect::new(Val::Px(2.0), Val::Px(0.0), Val::Px(2.0), Val::Px(2.0)),
-                            ..Default::default()
-                        },
-                        BorderColor::all(css::BLACK),
-                    ))
-                    .with_children(|p| {
-                        let storage_id = items.from_id("cosmos:storage").map(|x| x.id()).unwrap_or_default();
-
-                        p.spawn((
-                            RenderItem { item_id: storage_id },
-                            CustomHoverTooltip::new("Inventory"),
-                            Name::new("Main Inventory Button"),
-                            Node {
-                                width: Val::Px(64.0),
-                                height: Val::Px(64.0),
-                                // margin: UiRect::bottom(Val::Px(5.0)),
-                                ..Default::default()
-                            },
-                            ItemCategoryMarker::Inventory,
-                            CosmosButton { ..Default::default() },
-                            BackgroundColor(Srgba::hex("2D2D2D").unwrap().into()),
-                        ))
-                        .observe(on_click_creative_category);
-
-                        for cat in sorted_categories.iter() {
-                            let category_symbol = items.from_id(cat.item_icon_id()).map(|x| x.id()).unwrap_or_default();
-                            let name = category_names.get_name_or_unlocalized(cat);
+                    p.spawn((Name::new("Creative Tabs Right"), creative_tab_strip(CreativeTabSide::Right)))
+                        .with_children(|p| {
+                            let storage_id = items.from_id("cosmos:shop").map(|x| x.id()).unwrap_or_default();
 
                             p.spawn((
-                                RenderItem { item_id: category_symbol },
-                                Name::new(format!("Category {name} button")),
-                                CustomHoverTooltip::new(name),
-                                Node {
-                                    width: Val::Px(64.0),
-                                    height: Val::Px(64.0),
-                                    ..Default::default()
-                                },
-                                ItemCategoryMarker::Category(cat.id()),
-                                CosmosButton { ..Default::default() },
-                                BackgroundColor(Srgba::hex("2D2D2D").unwrap().into()),
+                                RenderItem { item_id: storage_id },
+                                CustomHoverTooltip::new("Search"),
+                                Name::new("Search Button"),
+                                creative_tab_button(false),
+                                ItemCategoryMarker::Search,
                             ))
                             .observe(on_click_creative_category);
-                        }
-                    });
+                        });
+
+                    p.spawn((Name::new("Creative Tabs"), creative_tab_strip(CreativeTabSide::Left)))
+                        .with_children(|p| {
+                            let storage_id = items.from_id("cosmos:storage").map(|x| x.id()).unwrap_or_default();
+
+                            p.spawn((
+                                RenderItem { item_id: storage_id },
+                                CustomHoverTooltip::new("Inventory"),
+                                Name::new("Main Inventory Button"),
+                                creative_tab_button(true),
+                                ItemCategoryMarker::Inventory,
+                            ))
+                            .observe(on_click_creative_category);
+
+                            for cat in sorted_categories.iter() {
+                                let category_symbol = items.from_id(cat.item_icon_id()).map(|x| x.id()).unwrap_or_default();
+                                let name = category_names.get_name_or_unlocalized(cat);
+
+                                p.spawn((
+                                    RenderItem { item_id: category_symbol },
+                                    Name::new(format!("Category {name} button")),
+                                    CustomHoverTooltip::new(name),
+                                    creative_tab_button(false),
+                                    ItemCategoryMarker::Category(cat.id()),
+                                ))
+                                .observe(on_click_creative_category);
+                            }
+                        });
 
                     p.spawn((
                         Name::new("Rendered Item Category (Search)"),
-                        border_color,
-                        BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
                         ScrollBox::default(),
                         Node {
-                            border: UiRect::horizontal(Val::Px(inventory_border_size)),
                             display: Display::None,
                             height: Val::Px(non_hotbar_height),
                             ..default()
@@ -454,19 +430,7 @@ fn toggle_inventory_rendering(
                         SelectedTab(ItemCategoryMarker::Search),
                     ))
                     .with_children(|p| {
-                        p.spawn((
-                            SearchGrid,
-                            Node {
-                                display: Display::Grid,
-                                grid_column: GridPlacement::end(n_slots_per_row as i16),
-                                grid_template_columns: vec![RepeatedGridTrack::px(
-                                    GridTrackRepetition::Count(n_slots_per_row as u16),
-                                    slot_size,
-                                )],
-                                ..Default::default()
-                            },
-                        ))
-                        .with_children(|slots| {
+                        p.spawn((SearchGrid, slot_grid(n_slots_per_row))).with_children(|slots| {
                             let mut sorted_items = items.iter().collect::<Vec<_>>();
                             sorted_items.sort_by_key(|x| x.unlocalized_name());
                             for item in sorted_items {
@@ -478,11 +442,8 @@ fn toggle_inventory_rendering(
                     for cat in sorted_categories.iter() {
                         p.spawn((
                             Name::new(format!("Rendered Item Category ({})", cat.unlocalized_name())),
-                            border_color,
-                            BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
                             ScrollBox::default(),
                             Node {
-                                border: UiRect::horizontal(Val::Px(inventory_border_size)),
                                 height: Val::Px(non_hotbar_height),
                                 display: Display::None,
                                 ..default()
@@ -490,16 +451,7 @@ fn toggle_inventory_rendering(
                             SelectedTab(ItemCategoryMarker::Category(cat.id())),
                         ))
                         .with_children(|p| {
-                            p.spawn(Node {
-                                display: Display::Grid,
-                                grid_column: GridPlacement::end(n_slots_per_row as i16),
-                                grid_template_columns: vec![RepeatedGridTrack::px(
-                                    GridTrackRepetition::Count(n_slots_per_row as u16),
-                                    slot_size,
-                                )],
-                                ..Default::default()
-                            })
-                            .with_children(|slots| {
+                            p.spawn(slot_grid(n_slots_per_row)).with_children(|slots| {
                                 let mut sorted_items = items
                                     .iter()
                                     .filter(|x| x.category() == Some(cat.unlocalized_name()))
@@ -515,25 +467,15 @@ fn toggle_inventory_rendering(
 
                 let mut non_hotbar_ecmds = p.spawn((
                     Name::new("Rendered Inventory Non-Hotbar Slots"),
-                    border_color,
-                    BackgroundColor(Srgba::hex("3D3D3D").unwrap().into()),
                     ScrollBox::default(),
                     Node {
-                        border: UiRect::horizontal(Val::Px(inventory_border_size)),
                         height: Val::Px(non_hotbar_height),
                         ..default()
                     },
                     SelectedTab(ItemCategoryMarker::Inventory),
                 ));
                 non_hotbar_ecmds.with_children(|p| {
-                    p.spawn(Node {
-                        display: Display::Grid,
-                        flex_grow: 1.0,
-                        grid_column: GridPlacement::end(n_slots_per_row as i16),
-                        grid_template_columns: vec![RepeatedGridTrack::px(GridTrackRepetition::Count(n_slots_per_row as u16), slot_size)],
-                        ..Default::default()
-                    })
-                    .with_children(|slots| {
+                    p.spawn(slot_grid(n_slots_per_row)).with_children(|slots| {
                         for (slot_number, slot) in inventory
                             .iter()
                             .enumerate()
@@ -549,19 +491,22 @@ fn toggle_inventory_rendering(
 
                 if let Some(priority_slots) = priority_slots {
                     p.spawn((
-                        Name::new("Rendered Inventory Hotbar Slots"),
-                        border_color,
+                        Name::new("Hotbar Divider"),
+                        BackgroundColor(PANEL_DIVIDER),
                         Node {
-                            display: Display::Flex,
-                            border: UiRect::new(
-                                Val::Px(inventory_border_size),
-                                Val::Px(inventory_border_size),
-                                Val::Px(5.0),
-                                Val::Px(inventory_border_size),
-                            ),
+                            height: Val::Px(1.0),
+                            margin: UiRect::top(Val::Px(4.0)),
                             ..default()
                         },
-                        ImageNode::new(asset_server.load("cosmos/images/ui/inventory-footer.png")),
+                    ));
+
+                    p.spawn((
+                        Name::new("Rendered Inventory Hotbar Slots"),
+                        Node {
+                            display: Display::Flex,
+                            column_gap: Val::Px(SLOT_GAP),
+                            ..default()
+                        },
                     ))
                     .with_children(|slots| {
                         for slot_number in priority_slots {
@@ -668,7 +613,7 @@ fn rerender_inventory_slot(
         let font = asset_server.load("fonts/PixeloidSans.ttf");
 
         let text_style = TextFont {
-            font_size: FontSize::Px(22.0),
+            font_size: FontSize::Px(QUANTITY_FONT_SIZE),
             font: font.clone().into(),
             ..Default::default()
         };
@@ -685,6 +630,134 @@ fn rerender_inventory_slot(
 
 const INVENTORY_SLOTS_DIMS: f32 = 64.0;
 const MAX_INVENTORY_HEIGHT_PX: f32 = 500.0;
+/// Space between inventory slots
+const SLOT_GAP: f32 = 4.0;
+/// Padding around the contents of an inventory window
+const BODY_PADDING: f32 = 20.0;
+const QUANTITY_FONT_SIZE: f32 = 18.0;
+/// Background of an inventory slot
+const SLOT_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.32);
+/// Background of an inventory slot the cursor is over
+const SLOT_HOVER_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.09);
+
+fn slot_node() -> Node {
+    Node {
+        width: Val::Px(INVENTORY_SLOTS_DIMS),
+        height: Val::Px(INVENTORY_SLOTS_DIMS),
+        border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+        ..default()
+    }
+}
+
+/// The grid that holds a scrollable list of inventory slots
+fn slot_grid(n_slots_per_row: usize) -> Node {
+    Node {
+        display: Display::Grid,
+        flex_grow: 1.0,
+        row_gap: Val::Px(SLOT_GAP),
+        column_gap: Val::Px(SLOT_GAP),
+        grid_template_columns: vec![RepeatedGridTrack::px(
+            GridTrackRepetition::Count(n_slots_per_row as u16),
+            INVENTORY_SLOTS_DIMS,
+        )],
+        // Rows are always slot-sized and packed at the top. Otherwise, when there are fewer rows
+        // than fit in the scroll area (such as when searching), they spread out to fill it.
+        grid_auto_rows: vec![GridTrack::px(INVENTORY_SLOTS_DIMS)],
+        align_content: AlignContent::Start,
+        ..Default::default()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreativeTabSide {
+    Left,
+    Right,
+}
+
+/// Size of a creative category button
+const CREATIVE_TAB_SIZE: f32 = 56.0;
+
+/// A column of creative category buttons attached to the side of the inventory window
+fn creative_tab_strip(side: CreativeTabSide) -> (Node, BackgroundColor, BorderColor) {
+    // The strip is a child of the window's body, so step out past the window's 2px border to sit
+    // flush against its outside edge.
+    let offset = Val::Px(2.0);
+    let outer_radius = Val::Px(PANEL_RADIUS);
+
+    let (left, right, margin, border, border_radius) = match side {
+        CreativeTabSide::Left => (
+            Val::Auto,
+            Val::Percent(100.0),
+            UiRect::right(offset),
+            UiRect::new(Val::Px(2.0), Val::Px(0.0), Val::Px(2.0), Val::Px(2.0)),
+            BorderRadius::left(outer_radius),
+        ),
+        CreativeTabSide::Right => (
+            Val::Percent(100.0),
+            Val::Auto,
+            UiRect::left(offset),
+            UiRect::new(Val::Px(0.0), Val::Px(2.0), Val::Px(2.0), Val::Px(2.0)),
+            BorderRadius::right(outer_radius),
+        ),
+    };
+
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            left,
+            right,
+            // Starts just below the title bar, clear of the window's rounded corners
+            top: Val::Px(0.0),
+            margin,
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(4.0),
+            padding: UiRect::all(Val::Px(6.0)),
+            border,
+            border_radius,
+            ..Default::default()
+        },
+        BackgroundColor(PANEL_BACKGROUND),
+        BorderColor::all(PANEL_ACCENT),
+    )
+}
+
+/// One of the buttons in a [`creative_tab_strip`]
+fn creative_tab_button(selected: bool) -> (Node, CosmosButton, BackgroundColor, BorderColor) {
+    let (bg, border) = creative_tab_colors(selected);
+    (
+        Node {
+            width: Val::Px(CREATIVE_TAB_SIZE),
+            height: Val::Px(CREATIVE_TAB_SIZE),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+            ..Default::default()
+        },
+        CosmosButton::default(),
+        bg,
+        border,
+    )
+}
+
+fn creative_tab_colors(selected: bool) -> (BackgroundColor, BorderColor) {
+    if selected {
+        (BackgroundColor(PANEL_SELECTED), BorderColor::all(PANEL_ACCENT))
+    } else {
+        (BackgroundColor(SLOT_COLOR), BorderColor::all(Color::NONE))
+    }
+}
+
+/// Highlights an inventory slot when the cursor is over it
+fn highlight_hovered_slots(
+    mut q_slots: Query<(&PickingInteraction, &mut BackgroundColor), (With<DisplayedItemFromInventory>, Changed<PickingInteraction>)>,
+) {
+    for (interaction, mut bg) in q_slots.iter_mut() {
+        bg.0 = if *interaction == PickingInteraction::None {
+            SLOT_COLOR
+        } else {
+            SLOT_HOVER_COLOR
+        };
+    }
+}
 
 #[derive(Debug, Component, Reflect, Clone)]
 struct CreativeItem {
@@ -694,15 +767,20 @@ struct CreativeItem {
 fn create_creative_slot(slots: &mut ChildSpawnerCommands, item: &Item, text_style: TextFont) {
     let mut ecmds = slots.spawn((
         Name::new("Creative Inventory Item"),
-        Node {
-            border: UiRect::all(Val::Px(2.0)),
-            width: Val::Px(INVENTORY_SLOTS_DIMS),
-            height: Val::Px(INVENTORY_SLOTS_DIMS),
-            ..default()
-        },
-        BorderColor::all(Srgba::hex("222222").unwrap()),
+        slot_node(),
+        BackgroundColor(SLOT_COLOR),
         PickingInteraction::None,
-        CosmosButton::default(),
+        CosmosButton {
+            button_styles: Some(ButtonStyles {
+                background_color: SLOT_COLOR,
+                foreground_color: PANEL_TEXT,
+                hover_background_color: SLOT_HOVER_COLOR,
+                hover_foreground_color: PANEL_TEXT,
+                press_background_color: SLOT_COLOR,
+                press_foreground_color: PANEL_TEXT,
+            }),
+            ..Default::default()
+        },
         CreativeItem { item_id: item.id() },
     ));
 
@@ -720,6 +798,7 @@ struct OpenTab;
 fn on_click_creative_category(
     ev: On<ButtonEvent>,
     q_item_category_marker: Query<&ItemCategoryMarker>,
+    mut q_category_buttons: Query<(&ItemCategoryMarker, &mut BackgroundColor, &mut BorderColor), With<CosmosButton>>,
     mut q_unopen_tab: Query<(Entity, &mut Node, &SelectedTab), (Without<InventorySearchBar>, Without<OpenTab>)>,
     mut q_open_tab: Query<(Entity, &mut Node, &SelectedTab), (Without<InventorySearchBar>, With<OpenTab>)>,
     mut q_creative_search: Query<&mut Node, With<InventorySearchBar>>,
@@ -756,6 +835,10 @@ fn on_click_creative_category(
 
     node.display = Display::Flex;
     commands.entity(entity).insert(OpenTab);
+
+    for (marker, mut bg, mut border) in q_category_buttons.iter_mut() {
+        (*bg, *border) = creative_tab_colors(marker == item_category);
+    }
 }
 
 fn create_inventory_slot(
@@ -767,13 +850,8 @@ fn create_inventory_slot(
 ) {
     let mut ecmds = slots.spawn((
         Name::new("Inventory Item"),
-        Node {
-            border: UiRect::all(Val::Px(2.0)),
-            width: Val::Px(INVENTORY_SLOTS_DIMS),
-            height: Val::Px(INVENTORY_SLOTS_DIMS),
-            ..default()
-        },
-        BorderColor::all(Srgba::hex("222222").unwrap()),
+        slot_node(),
+        BackgroundColor(SLOT_COLOR),
         PickingInteraction::None,
         DisplayedItemFromInventory {
             inventory_holder,
@@ -1010,7 +1088,7 @@ fn create_item_slot_data_raw(item_id: u16, ecmds: &mut EntityCommands, text_styl
             if quantity != 1 {
                 p.spawn((
                     Node {
-                        margin: UiRect::new(Val::Px(0.0), Val::Px(5.0), Val::Px(0.0), Val::Px(5.0)),
+                        margin: UiRect::new(Val::Px(0.0), Val::Px(6.0), Val::Px(0.0), Val::Px(3.0)),
                         ..default()
                     },
                     Pickable {
@@ -1019,6 +1097,11 @@ fn create_item_slot_data_raw(item_id: u16, ecmds: &mut EntityCommands, text_styl
                     },
                     Text::new(format!("{quantity}")),
                     text_style,
+                    TextColor(PANEL_TEXT),
+                    TextShadow {
+                        offset: Vec2::splat(1.0),
+                        color: Color::srgba(0.0, 0.0, 0.0, 0.85),
+                    },
                 ));
             }
         });
@@ -1080,7 +1163,11 @@ fn on_click_creative_item(
         quantity += held_is.quantity();
     }
 
-    nevw_set_item.write(GrabCreativeItemMessage { quantity, item_id });
+    nevw_set_item.write(GrabCreativeItemMessage {
+        quantity,
+        item_id,
+        destination: CreativeItemDestination::HeldItem,
+    });
 }
 
 fn draw_held_item(
@@ -1138,7 +1225,7 @@ fn draw_held_item(
     };
 
     let text_style = TextFont {
-        font_size: FontSize::Px(22.0),
+        font_size: FontSize::Px(QUANTITY_FONT_SIZE),
         font: default_font.0.clone().into(),
         ..Default::default()
     };
@@ -1169,7 +1256,7 @@ fn on_change_search(
     };
 
     let text_style = TextFont {
-        font_size: FontSize::Px(22.0),
+        font_size: FontSize::Px(QUANTITY_FONT_SIZE),
         font: font.clone().into(),
         ..Default::default()
     };
@@ -1219,6 +1306,7 @@ pub(super) fn register(app: &mut App) {
                 .chain()
                 .in_set(InventorySet::ToggleInventory),
             on_update_inventory.in_set(InventorySet::UpdateInventory),
+            highlight_hovered_slots.in_set(InventorySet::UpdateInventory),
             handle_interactions.in_set(InventorySet::HandleInteractions),
             follow_cursor.in_set(InventorySet::FollowCursor),
             toggle_inventory_rendering.in_set(InventorySet::ToggleInventoryRendering),

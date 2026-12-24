@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css, ecs::relationship::RelatedSpawnerCommands, prelude::*};
+use bevy::{ecs::relationship::RelatedSpawnerCommands, picking::hover::PickingInteraction, prelude::*};
 use cosmos_core::{
     netty::sync::events::client_event::NettyMessageWriter,
     prelude::{StructureSystem, StructureSystems},
@@ -14,6 +14,9 @@ use crate::{
         components::{
             button::{ButtonEvent, CosmosButton},
             // scrollable_container::ScrollBox,
+        },
+        constants::{
+            CONTROL_RADIUS, PANEL_ACCENT, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_ROW, PANEL_ROW_HOVER, PANEL_SELECTED, PANEL_TEXT,
         },
         font::DefaultFont,
         item_renderer::{CustomHoverTooltip, RenderItem},
@@ -83,16 +86,13 @@ fn render_ui(
 
     if n_systems == 0 {
         p.spawn((
-            Node {
-                margin: UiRect::all(Val::Px(20.0)),
-                ..Default::default()
-            },
             TextFont {
                 font: font.get().into(),
-                font_size: FontSize::Px(24.0),
+                font_size: FontSize::Px(20.0),
                 ..Default::default()
             },
-            Text::new("No Ship Systems!"),
+            TextColor(PANEL_MUTED_TEXT),
+            Text::new("This ship has no systems."),
         ));
         return;
     }
@@ -104,9 +104,14 @@ fn render_ui(
     {
         p.spawn((
             CosmosButton { ..Default::default() },
+            BackgroundColor(PANEL_ROW),
+            BorderColor::all(Color::NONE),
             Node {
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::SpaceBetween,
+                column_gap: Val::Px(14.0),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                 ..Default::default()
             },
             StructureSystemMarker {
@@ -122,30 +127,12 @@ fn render_ui(
                     item_id: system_type.item_icon_id(),
                 },
                 Node {
-                    width: Val::Px(100.0),
-                    height: Val::Px(100.0),
+                    width: Val::Px(56.0),
+                    height: Val::Px(56.0),
+                    flex_shrink: 0.0,
                     ..Default::default()
                 },
                 CustomHoverTooltip::new(system_name),
-            ));
-
-            let ordering = ordering.ordering_for(system.id());
-
-            p.spawn((
-                Node {
-                    width: Val::Px(50.0),
-                    ..Default::default()
-                },
-                Text::new(if let Some(ordering) = ordering {
-                    format!("{}", ordering + 1)
-                } else {
-                    " ".into()
-                }),
-                TextFont {
-                    font: font.get().into(),
-                    font_size: FontSize::Px(32.0),
-                    ..Default::default()
-                },
             ));
 
             p.spawn((
@@ -156,10 +143,45 @@ fn render_ui(
                 Text::new(system_name),
                 TextFont {
                     font: font.get().into(),
-                    font_size: FontSize::Px(24.0),
+                    font_size: FontSize::Px(22.0),
                     ..Default::default()
                 },
+                TextColor(PANEL_TEXT),
+                Pickable::IGNORE,
             ));
+
+            let ordering = ordering.ordering_for(system.id());
+
+            // The hotbar slot this system is bound to
+            p.spawn((
+                BackgroundColor(PANEL_INSET_BACKGROUND),
+                Node {
+                    width: Val::Px(40.0),
+                    height: Val::Px(40.0),
+                    flex_shrink: 0.0,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+                    ..Default::default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Text::new(if let Some(ordering) = ordering {
+                        format!("{}", ordering + 1)
+                    } else {
+                        "-".into()
+                    }),
+                    TextFont {
+                        font: font.get().into(),
+                        font_size: FontSize::Px(22.0),
+                        ..Default::default()
+                    },
+                    TextColor(if ordering.is_some() { PANEL_ACCENT } else { PANEL_MUTED_TEXT }),
+                    Pickable::IGNORE,
+                ));
+            });
         });
     }
 }
@@ -187,6 +209,8 @@ pub(super) fn attach_ui(
                     width: Val::Percent(100.0),
                     height: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(6.0),
+                    padding: UiRect::new(Val::Px(24.0), Val::Px(24.0), Val::Px(0.0), Val::Px(24.0)),
                     ..Default::default()
                 },
             ))
@@ -196,17 +220,31 @@ pub(super) fn attach_ui(
     }
 }
 
-fn on_add_active_system(mut q_active_system: Query<&mut BackgroundColor, Added<ActiveSystem>>) {
-    for mut bg in q_active_system.iter_mut() {
-        bg.0 = css::AQUA.into();
-    }
-}
+/// Highlights the selected system, and the one being hovered
+fn style_system_rows(
+    mut q_rows: Query<
+        (
+            Has<ActiveSystem>,
+            Option<&PickingInteraction>,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
+        With<StructureSystemMarker>,
+    >,
+) {
+    for (active, interaction, mut bg, mut border) in q_rows.iter_mut() {
+        let hovered = interaction.is_some_and(|i| *i != PickingInteraction::None);
 
-fn on_remove_active_system(mut removed: RemovedComponents<ActiveSystem>, mut q_bg: Query<&mut BackgroundColor>) {
-    for ent in removed.read() {
-        if let Ok(mut bg) = q_bg.get_mut(ent) {
-            *bg = Default::default();
-        }
+        let (bg_color, border_color) = if active {
+            (PANEL_SELECTED, PANEL_ACCENT)
+        } else if hovered {
+            (PANEL_ROW_HOVER, Color::NONE)
+        } else {
+            (PANEL_ROW, Color::NONE)
+        };
+
+        bg.set_if_neq(BackgroundColor(bg_color));
+        border.set_if_neq(BorderColor::all(border_color));
     }
 }
 
@@ -292,13 +330,6 @@ fn listen_button_inputs(
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        (
-            attach_ui,
-            on_change_structure_systems,
-            listen_button_inputs,
-            on_add_active_system,
-            on_remove_active_system,
-        )
-            .run_if(in_state(GameState::Playing)),
+        (attach_ui, on_change_structure_systems, listen_button_inputs, style_system_rows).run_if(in_state(GameState::Playing)),
     );
 }

@@ -17,7 +17,7 @@ use cosmos_core::{
         blocks::fluid::FLUID_COLLISION_GROUP,
     },
     blockitems::BlockItems,
-    creative::GrabCreativeItemMessage,
+    creative::{CreativeItemDestination, GrabCreativeItemMessage},
     ecs::{compute_totally_accurate_global_transform, sets::FixedUpdateSet},
     entities::player::creative::Creative,
     events::cancellable::Cancellable,
@@ -298,10 +298,13 @@ fn process_player_interaction(
                             );
                         }
                     }
-                } else if creative.is_some() {
+                } else if creative.is_some()
+                    && let Ok(hotbar) = hotbar.single()
+                {
                     nevw_grab_creative.write(GrabCreativeItemMessage {
                         quantity: 1,
                         item_id: block_item_id,
+                        destination: CreativeItemDestination::InventorySlot(hotbar.selected_slot() as u32),
                     });
                 }
             }

@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 use cosmos_core::{ecs::NeedsDespawned, netty::client::LocalPlayer, state::GameState, structure::ship::pilot::Pilot};
 
 use crate::{
@@ -57,13 +57,13 @@ fn open_config_menu(
                 ..Default::default()
             },
             OpenMenu::new(0),
-            BorderColor::all(css::DARK_GREY),
             Node {
                 margin: UiRect::all(Val::Auto),
                 position_type: PositionType::Absolute,
-                width: Val::Px(600.0),
-                height: Val::Px(800.0),
-                border: UiRect::all(Val::Px(2.0)),
+                width: Val::Px(900.0),
+                max_width: Val::Percent(92.0),
+                height: Val::Px(760.0),
+                max_height: Val::Percent(90.0),
                 ..Default::default()
             },
         ))
@@ -83,6 +83,7 @@ fn open_config_menu(
                     QuestDisplay,
                     Node {
                         flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
                         ..Default::default()
                     },
                     Tab::new("Quests"),

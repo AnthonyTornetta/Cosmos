@@ -308,19 +308,13 @@ fn create_coms_ui(commands: &mut Commands, font: &DefaultFont, current_coms_ent:
                     width: Val::Px(COMS_WIDTH - COMS_TAB_WIDTH),
                     min_width: Val::Px(0.0),
                     max_height: Val::Vh(72.0),
-                    border: UiRect {
-                        top: Val::Px(3.0),
-                        ..UiRect::all(Val::Px(1.0))
-                    },
+                    border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::all(Val::Px(4.0)),
                     overflow: Overflow::clip(),
                     ..Default::default()
                 },
                 BackgroundColor(style::BACKGROUND),
-                BorderColor {
-                    top: style::ACCENT,
-                    ..BorderColor::all(style::BORDER)
-                },
+                BorderColor::all(style::ACCENT),
             ))
             .with_children(|p| {
                 p.spawn((

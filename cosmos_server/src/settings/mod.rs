@@ -4,7 +4,7 @@ use std::fs;
 
 use bevy::prelude::*;
 use clap::{ArgAction, Parser};
-use cosmos_core::settings::{WorldGamemode, WorldSettings};
+use cosmos_core::settings::{StorytellerKind, WorldGamemode, WorldSettings};
 
 use crate::{
     persistence::WorldRoot,
@@ -63,6 +63,10 @@ pub struct Args {
     #[arg(long, default_value_t = false)]
     /// Should the players drop items on death
     drop_items_on_death: bool,
+
+    /// The storyteller that paces random events (balanced, calm or chaotic)
+    #[arg(long)]
+    storyteller: Option<StorytellerKind>,
 }
 
 #[derive(Resource)]
@@ -84,6 +88,8 @@ pub struct ServerSettings {
     pub world_gamemode: WorldGamemode,
     /// If any merchant ships should spawn
     pub spawn_merchant_ships: bool,
+    /// The storyteller that paces random events
+    pub storyteller: StorytellerKind,
 
     /// The directory the world contents are stored in (defaults to "world")
     pub world_folder: String,
@@ -139,6 +145,7 @@ pub(super) fn read_server_settings() -> ServerSettings {
             .map(|x| if x { WorldGamemode::Creative } else { WorldGamemode::Survival })
             .unwrap_or(world_settings.gamemode),
         spawn_merchant_ships: args.no_merchant_ships.map(|x| !x).unwrap_or(world_settings.merchant_ships),
+        storyteller: args.storyteller.unwrap_or(world_settings.storyteller),
         local: args.local,
         world_folder: args.world,
         requested_seed: args.seed,

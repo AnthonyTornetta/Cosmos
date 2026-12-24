@@ -19,6 +19,7 @@ use crate::{
 pub mod galaxy_generation;
 pub mod generators;
 pub mod map;
+pub mod random_events;
 pub mod spawners;
 pub mod warp;
 
@@ -464,6 +465,7 @@ pub(super) fn register(app: &mut App) {
 
     map::register(app);
     spawners::register(app);
+    random_events::register(app);
     generators::register(app);
     galaxy_generation::register(app);
     warp::register(app);

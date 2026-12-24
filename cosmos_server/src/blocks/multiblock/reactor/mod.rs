@@ -406,6 +406,19 @@ fn on_piloted_by_ai(
     }
 }
 
+/// Why the reactor this block controls can't be formed, or `None` if it can be
+fn reactor_invalid_reason(structure: &Structure, controller_coords: BlockCoordinate, blocks: &Registry<Block>) -> Option<&'static str> {
+    let Some(bounds) = check_is_valid_multiblock(structure, controller_coords, blocks) else {
+        return Some("Invalid bounds for the reactor - maximum of 11x11x11.");
+    };
+
+    match check_valid(bounds, structure, blocks) {
+        ReactorValidity::MissingCasing(_) => Some("The reactor is missing required casing."),
+        ReactorValidity::TooManyControllers(_) => Some("The reactor can only have 1 controller."),
+        ReactorValidity::Valid => None,
+    }
+}
+
 fn on_interact_reactor(
     mut structure_query: Query<(&mut Structure, &mut Reactors)>,
     blocks: Res<Registry<Block>>,
@@ -433,52 +446,25 @@ fn on_interact_reactor(
                 continue;
             }
 
-            if let Some(bounds) = check_is_valid_multiblock(&structure, s_block.coords(), &blocks) {
-                match check_valid(bounds, &structure, &blocks) {
-                    ReactorValidity::MissingCasing(_) => {
-                        let Ok(player) = player_query.get(ev.interactor) else {
-                            continue;
-                        };
-                        server.send_message(
-                            player.client_id(),
-                            NettyChannelServer::Reliable,
-                            cosmos_encoder::serialize(&ServerReliableMessages::InvalidReactor {
-                                reason: "The reactor is missing required casing.".into(),
-                            }),
-                        );
-                    }
-                    ReactorValidity::TooManyControllers(_) => {
-                        let Ok(player) = player_query.get(ev.interactor) else {
-                            continue;
-                        };
-                        server.send_message(
-                            player.client_id(),
-                            NettyChannelServer::Reliable,
-                            cosmos_encoder::serialize(&ServerReliableMessages::InvalidReactor {
-                                reason: "The reactor can only have 1 controller.".into(),
-                            }),
-                        );
-                    }
-                    ReactorValidity::Valid => {
-                        let reactor = create_reactor(&structure, &blocks, &reactor_blocks, bounds, s_block.coords());
-
-                        structure.insert_block_data(s_block.coords(), reactor, &mut commands, &mut q_block_data, &q_has_data);
-
-                        reactors.add_reactor_controller(s_block.coords());
-                    }
-                };
-            } else {
+            if let Some(reason) = reactor_invalid_reason(&structure, s_block.coords(), &blocks) {
                 let Ok(player) = player_query.get(ev.interactor) else {
                     continue;
                 };
                 server.send_message(
                     player.client_id(),
                     NettyChannelServer::Reliable,
-                    cosmos_encoder::serialize(&ServerReliableMessages::InvalidReactor {
-                        reason: "Invalid bounds for the reactor - maximum of 11x11x11.".into(),
-                    }),
+                    cosmos_encoder::serialize(&ServerReliableMessages::InvalidReactor { reason: reason.into() }),
                 );
+                continue;
             }
+
+            let Some(bounds) = check_is_valid_multiblock(&structure, s_block.coords(), &blocks) else {
+                continue;
+            };
+
+            let reactor = create_reactor(&structure, &blocks, &reactor_blocks, bounds, s_block.coords());
+            structure.insert_block_data(s_block.coords(), reactor, &mut commands, &mut q_block_data, &q_has_data);
+            reactors.add_reactor_controller(s_block.coords());
         }
     }
 }

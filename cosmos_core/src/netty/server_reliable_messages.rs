@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     entities::player::render_distance::RenderDistance,
+    physics::location::Location,
     structure::{
         chunk::{BlockInfo, netty::SerializedChunkBlockData},
         coordinates::{ChunkBlockCoordinate, ChunkCoordinate, CoordinateType},
@@ -62,14 +63,20 @@ pub enum ServerReliableMessages {
     PlayerCreate {
         /// The server entity for this player.
         entity: Entity,
-        /// The player's parent (if it has one)
-        parent: Option<Entity>,
         /// The player's name.
         name: String,
         /// The id for this player.
         id: ClientId,
         /// The player's rigidbody.
+        ///
+        /// If the player has a parent, this is [`super::netty_rigidbody::NettyRigidBodyLocation::Relative`]
+        /// to that parent, since the parent may not exist on the client yet and may be moving.
         body: NettyRigidBody,
+        /// The player's absolute location at the time this was sent.
+        ///
+        /// If the player is relative to a parent, this should only be used as a starting point
+        /// until that parent's location is known - the parent may have moved since.
+        location: Location,
         /// The player's render distance.
         render_distance: Option<RenderDistance>,
     },

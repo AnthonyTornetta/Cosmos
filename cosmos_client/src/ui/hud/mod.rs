@@ -7,6 +7,7 @@ mod alignment;
 pub mod error;
 mod interactable_block;
 mod looking_at_tooltips;
+mod random_event;
 pub mod tooltip;
 
 fn create_credits_node(
@@ -58,6 +59,7 @@ pub(super) fn register(app: &mut App) {
     alignment::register(app);
     interactable_block::register(app);
     error::register(app);
+    random_event::register(app);
 
     app.add_systems(OnEnter(GameState::Playing), create_credits_node)
         .add_systems(Update, create_credits_node.run_if(in_state(GameState::Playing)));

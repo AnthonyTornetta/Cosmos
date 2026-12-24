@@ -23,6 +23,7 @@ use crate::{
             show_cursor::ShowCursor,
             text_input::{InputType, InputValue, TextInput},
         },
+        constants::{CONTROL_RADIUS, PANEL_ACCENT, PANEL_TEXT, SECTION_RADIUS},
         font::DefaultFont,
         hide::DontHideOnToggleUi,
         pause::CloseMenusSet,
@@ -43,6 +44,32 @@ impl ChatMessagesSent {
         self.0.insert(0, msg.into());
     }
 }
+
+/// Where chat sits - bottom left, clear of the hotbar and the debug info
+fn chat_area() -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(16.0),
+        bottom: Val::Px(160.0),
+        width: Val::Px(560.0),
+        max_width: Val::Vw(45.0),
+        height: Val::Vh(50.0),
+        ..Default::default()
+    }
+}
+
+const CHAT_FONT_SIZE: f32 = 18.0;
+
+fn chat_text_font(font: &DefaultFont) -> TextFont {
+    TextFont {
+        font: font.0.clone().into(),
+        font_size: FontSize::Px(CHAT_FONT_SIZE),
+        ..Default::default()
+    }
+}
+
+/// Keeps chat readable over bright backgrounds when it isn't on a panel
+const CHAT_SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.8);
 
 #[derive(Component)]
 struct ChatContainer;
@@ -89,24 +116,26 @@ fn setup_chat_display(mut commands: Commands) {
             ChatDisplay,
             Name::new("Chat Display"),
             Node {
-                top: Val::Vh(20.0),
-                width: Val::Vw(45.0),
-                height: Val::Vh(60.0),
                 overflow: Overflow {
                     x: OverflowAxis::Hidden,
                     y: OverflowAxis::Hidden,
                 },
                 flex_direction: FlexDirection::ColumnReverse,
-                ..Default::default()
+                // Lines the messages up with where they are in the open chat box
+                padding: UiRect::new(Val::Px(15.0), Val::Px(15.0), Val::Px(13.0), Val::Px(62.0)),
+                ..chat_area()
             },
+            Pickable::IGNORE,
         ))
         .with_children(|p| {
             p.spawn((
                 ChatDisplayReceivedMessagesContainer,
                 Node {
                     flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(4.0),
                     ..Default::default()
                 },
+                Pickable::IGNORE,
             ));
         });
 }
@@ -116,17 +145,19 @@ const CHAT_MSG_ALIVE_SEC: f32 = 10.0;
 fn fade_chat_messages(
     q_time: Res<Time>,
     mut writer: TextUiWriter,
-    mut q_chat_msg: Query<(Entity, &mut ChatMessage)>,
+    mut q_chat_msg: Query<(Entity, &mut ChatMessage, &mut TextShadow)>,
     mut commands: Commands,
 ) {
     let delta = q_time.delta_secs();
-    for (ent, mut chat_msg) in q_chat_msg.iter_mut() {
+    for (ent, mut chat_msg, mut shadow) in q_chat_msg.iter_mut() {
         chat_msg.0 -= delta;
 
         if chat_msg.0 <= 0.0 {
             commands.entity(ent).insert(NeedsDespawned);
         } else {
-            writer.for_each_color(ent, |mut c| c.set_alpha(chat_msg.0 / CHAT_MSG_ALIVE_SEC))
+            let alpha = chat_msg.0 / CHAT_MSG_ALIVE_SEC;
+            writer.for_each_color(ent, |mut c| c.set_alpha(alpha));
+            shadow.color = CHAT_SHADOW_COLOR.with_alpha(CHAT_SHADOW_COLOR.alpha() * alpha);
         }
     }
 }
@@ -138,13 +169,16 @@ fn setup_chat_box(mut commands: Commands, default_font: Res<DefaultFont>) {
             DontHideOnToggleUi,
             Name::new("Chat Container"),
             Node {
-                top: Val::Vh(20.0),
-                width: Val::Vw(45.0),
-                height: Val::Vh(60.0),
                 flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(10.0),
+                padding: UiRect::axes(Val::Px(14.0), Val::Px(12.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
                 display: Display::None,
-                ..Default::default()
+                ..chat_area()
             },
+            BackgroundColor(Color::srgba(0.067, 0.106, 0.145, 0.8)),
+            BorderColor::all(PANEL_ACCENT.with_alpha(0.18)),
             // Full-screen HUD overlays would otherwise sit above the chat and catch the mouse
             // wheel, so the messages could never be scrolled. Stays below the pause menu.
             GlobalZIndex(20),
@@ -164,13 +198,7 @@ fn setup_chat_box(mut commands: Commands, default_font: Res<DefaultFont>) {
                 },
                 ScrollBox {
                     styles: ScrollerStyles {
-                        scrollbar_color: Srgba {
-                            red: 1.0,
-                            green: 1.0,
-                            blue: 1.0,
-                            alpha: 0.4,
-                        }
-                        .into(),
+                        scrollbar_color: PANEL_ACCENT.with_alpha(0.4),
                         scrollbar_background_color: Color::NONE,
                     },
                     ..Default::default()
@@ -190,6 +218,7 @@ fn setup_chat_box(mut commands: Commands, default_font: Res<DefaultFont>) {
                     ReceivedMessagesContainer,
                     Node {
                         flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
                         ..Default::default()
                     },
                 ));
@@ -198,23 +227,16 @@ fn setup_chat_box(mut commands: Commands, default_font: Res<DefaultFont>) {
             p.spawn((
                 Name::new("Sending Messages"),
                 SendingChatMessageBox,
-                TextFont {
-                    font_size: FontSize::Px(24.0),
-                    font: default_font.0.clone().into(),
-                    ..Default::default()
-                },
-                BackgroundColor(
-                    Srgba {
-                        red: 0.0,
-                        green: 0.0,
-                        blue: 0.0,
-                        alpha: 0.7,
-                    }
-                    .into(),
-                ),
+                chat_text_font(&default_font),
+                TextColor(PANEL_TEXT),
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+                BorderColor::all(PANEL_ACCENT.with_alpha(0.25)),
                 Node {
                     width: Val::Percent(100.0),
                     flex_shrink: 0.0,
+                    padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
                     ..Default::default()
                 },
                 TextInput {
@@ -236,11 +258,7 @@ fn display_messages(
     for ev in nevr_chat_msg.read() {
         let msg = &ev.message;
 
-        let text_style = TextFont {
-            font: default_font.0.clone().into(),
-            font_size: FontSize::Px(24.0),
-            ..Default::default()
-        };
+        let text_style = chat_text_font(&default_font);
 
         let Ok(chat_box) = q_chat_box.single() else {
             error!("No chat box?");
@@ -262,6 +280,7 @@ fn display_messages(
             Name::new("Received chat message"),
             text.clone(),
             text_style.clone(),
+            TextColor(PANEL_TEXT),
             text_layout,
             ChildOf(chat_box),
         ));
@@ -271,6 +290,11 @@ fn display_messages(
             ChatMessage(CHAT_MSG_ALIVE_SEC),
             text,
             text_style.clone(),
+            TextColor(PANEL_TEXT),
+            TextShadow {
+                offset: Vec2::splat(2.0),
+                color: CHAT_SHADOW_COLOR,
+            },
             text_layout,
             ChildOf(display_box),
         ));

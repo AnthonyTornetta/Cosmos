@@ -427,11 +427,12 @@ fn default_save(
             Option<&Velocity>,
             Option<&LoadingDistance>,
             Option<&Transform>,
+            Has<ChildOf>,
         ),
         With<NeedsSaved>,
     >,
 ) {
-    for (ent, ent_id, name, mut data, loc, vel, loading_distance, transform) in query.iter_mut() {
+    for (ent, ent_id, name, mut data, loc, vel, loading_distance, transform, has_parent) in query.iter_mut() {
         if let Some(loc) = loc {
             data.set_location(loc);
             if !loc.is_finite() {
@@ -450,9 +451,22 @@ fn default_save(
 
         if let Some(trans) = transform {
             data.serialize_data("cosmos:rotation", &trans.rotation);
+
+            if has_parent && loc.is_some() {
+                // The parent may be saved at a different time than this (e.g. a player that
+                // disconnects is saved immediately, but the ship they were on is only saved once it
+                // unloads), so its location may have changed by then. This lets us restore our position
+                // relative to it instead.
+                data.serialize_data(LOCAL_TRANSLATION_KEY, &trans.translation);
+            }
         }
     }
 }
+
+/// The key the translation of an entity relative to its parent is saved under.
+///
+/// This is only saved for entities that have both a parent and a [`Location`].
+pub(crate) const LOCAL_TRANSLATION_KEY: &str = "cosmos:local_translation";
 
 #[derive(Component)]
 /// This component denotes an entity that should be saved when the world is saved, or that entity

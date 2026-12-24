@@ -1682,7 +1682,7 @@ checksum = "845b9f43ea7e4be1a19b93673325d47c091df8e3a57a2cd30dd003d0972796be"
 [[package]]
 name = "bevy_rapier3d"
 version = "0.37.0"
-source = "git+https://github.com/AnthonyTornetta/rapier?rev=e43e7b1e83f1b5fb6233ed5b720c930380967bbd#e43e7b1e83f1b5fb6233ed5b720c930380967bbd"
+source = "git+https://github.com/AnthonyTornetta/rapier?rev=57aec1bfdae15035dcf99842f2b844d4de1fad9a#57aec1bfdae15035dcf99842f2b844d4de1fad9a"
 dependencies = [
  "bevy",
  "bitflags 2.13.2",
@@ -6322,7 +6322,7 @@ checksum = "c3d6831663a5098ea164f89cff59c6284e95f4e3c76ce9848d4529f5ccca9bde"
 [[package]]
 name = "rapier3d"
 version = "0.36.1"
-source = "git+https://github.com/AnthonyTornetta/rapier?rev=e43e7b1e83f1b5fb6233ed5b720c930380967bbd#e43e7b1e83f1b5fb6233ed5b720c930380967bbd"
+source = "git+https://github.com/AnthonyTornetta/rapier?rev=57aec1bfdae15035dcf99842f2b844d4de1fad9a#57aec1bfdae15035dcf99842f2b844d4de1fad9a"
 dependencies = [
  "approx",
  "arrayvec",

@@ -4,7 +4,11 @@ use renet::DisconnectReason;
 use crate::{
     netty::connect::ClientDisconnectReason,
     ui::{
-        components::button::{ButtonEvent, ButtonStyles, CosmosButton},
+        components::{
+            button::{ButtonEvent, ButtonStyles},
+            panel::{menu_button, panel, panel_header, text_font},
+        },
+        constants::PANEL_MUTED_TEXT,
         font::DefaultFont,
         settings::SettingsMenuSet,
     },
@@ -18,35 +22,12 @@ fn create_disconnect_screen(
     dc_reason: Option<Res<ClientDisconnectReason>>,
     default_font: Res<DefaultFont>,
 ) {
-    let cool_blue: Color = Srgba::hex("00FFFF").unwrap().into();
-
-    let text_style = TextFont {
-        font_size: FontSize::Px(32.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
-    let text_style_small = TextFont {
-        font_size: FontSize::Px(24.0),
-        font: default_font.0.clone().into(),
-        ..Default::default()
-    };
-
     let Ok(main_menu_root) = q_ui_root.single() else {
         warn!("No main menu UI root.");
         return;
     };
 
     commands.entity(main_menu_root).with_children(|p| {
-        p.spawn((
-            Text::new("Disconnected"),
-            text_style.clone(),
-            Node {
-                margin: UiRect::bottom(Val::Px(20.0)),
-                align_self: AlignSelf::Center,
-                ..Default::default()
-            },
-        ));
-
         let dc_reason = dc_reason.as_ref().map(|x| &x.0);
 
         info!("Disconnected: {dc_reason:?}");
@@ -67,38 +48,21 @@ fn create_disconnect_screen(
             Some(DisconnectReason::Transport) => "Unable to Establish Connection".into(),
         };
 
-        p.spawn((
-            Text::new(reason_text),
-            text_style_small,
-            Node {
-                margin: UiRect::bottom(Val::Px(50.0)),
-                align_self: AlignSelf::Center,
-                ..Default::default()
-            },
-        ));
+        p.spawn((Name::new("Disconnected Panel"), panel(520.0))).with_children(|p| {
+            panel_header(p, &default_font, "Disconnected");
 
-        p.spawn((
-            BorderColor::all(cool_blue),
-            Node {
-                border: UiRect::all(Val::Px(2.0)),
-                width: Val::Px(500.0),
-                height: Val::Px(70.0),
-                align_self: AlignSelf::Center,
-                margin: UiRect::top(Val::Px(20.0)),
+            p.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(24.0),
+                padding: UiRect::all(Val::Px(24.0)),
                 ..Default::default()
-            },
-            CosmosButton {
-                button_styles: Some(ButtonStyles {
-                    background_color: Srgba::hex("333333").unwrap().into(),
-                    hover_background_color: Srgba::hex("232323").unwrap().into(),
-                    press_background_color: Srgba::hex("111111").unwrap().into(),
-                    ..Default::default()
-                }),
-                text: Some(("OK".into(), text_style.clone(), Default::default())),
-                ..Default::default()
-            },
-        ))
-        .observe(ok_clicked);
+            })
+            .with_children(|p| {
+                p.spawn((Text::new(reason_text), text_font(&default_font, 20.0), TextColor(PANEL_MUTED_TEXT)));
+                p.spawn(menu_button(&default_font, "OK", ButtonStyles::primary()))
+                    .observe(ok_clicked);
+            });
+        });
     });
 }
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod black_hole;
 pub mod map;
+pub mod random_events;
 pub mod star;
 pub mod warp;
 
@@ -16,7 +17,7 @@ pub struct SectorDanger {
 }
 
 /// A way of guaging relative danger
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Reflect)]
 pub enum SectorDangerRange {
     /// The most peaceful type of sector - no pirate activity and frequent NPC encounters.
     VeryPeaceful,
@@ -77,4 +78,5 @@ pub(super) fn register(app: &mut App) {
     map::register(app);
     warp::register(app);
     black_hole::register(app);
+    random_events::register(app);
 }

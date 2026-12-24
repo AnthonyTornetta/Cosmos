@@ -1,6 +1,6 @@
 //! All events that are related to blocks
 
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 use bevy_renet::RenetClient;
 use cosmos_core::{
     block::{
@@ -115,7 +115,7 @@ fn show_errors(
             InvalidBlockPlaceMessageReason::CoreBlock => "Cannot place another core block on this structure.",
         };
 
-        hud_messages.display_message(HudMessage::with_colored_string(reason, css::RED.into()));
+        hud_messages.display_message(HudMessage::error(reason));
     }
 
     for ev in nevr_block_interact_error.read() {
@@ -123,7 +123,7 @@ fn show_errors(
             InvalidBlockInteractMessageReason::DifferentFaction => "This structure belongs to a different faction.",
         };
 
-        hud_messages.display_message(HudMessage::with_colored_string(reason, css::RED.into()));
+        hud_messages.display_message(HudMessage::error(reason));
     }
 
     for ev in nevr_block_break_error.read() {
@@ -132,7 +132,7 @@ fn show_errors(
             InvalidBlockBreakMessageReason::StructureCore => "The core of this structure must be the last block mined.",
         };
 
-        hud_messages.display_message(HudMessage::with_colored_string(reason, css::RED.into()));
+        hud_messages.display_message(HudMessage::error(reason));
     }
 }
 

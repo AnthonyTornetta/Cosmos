@@ -8,7 +8,6 @@ use bevy_renet::RenetClient;
 use cosmos_core::{ecs::NeedsDespawned, state::GameState};
 
 use crate::{
-    asset::asset_loader::load_assets,
     input::inputs::{CosmosInputs, InputChecker, InputHandler},
     ui::friends::InviteFriendsUiBundle,
     window::setup::CursorFlagsSet,
@@ -18,6 +17,7 @@ use super::{
     CloseMenuMessage, CloseMethod, OpenMenu,
     components::{
         button::{ButtonEvent, ButtonStyles, CosmosButton},
+        panel::{BACKDROP_COLOR, backdrop, divider, menu_button, panel, panel_header, text_font},
         show_cursor::ShowCursor,
     },
     font::DefaultFont,
@@ -28,7 +28,6 @@ use super::{
 struct PauseMenu;
 
 fn toggle_pause_menu(
-    load_friend_image: Res<LoadFriendImage>,
     mut commands: Commands,
     mut q_open_menus: Query<(Entity, &OpenMenu, &mut Visibility, Option<&mut Node>)>,
     q_pause_menu: Query<Entity, With<PauseMenu>>,
@@ -49,108 +48,55 @@ fn toggle_pause_menu(
         return;
     }
 
-    let text_style = TextFont {
-        font_size: FontSize::Px(32.0),
-        font: font.get().into(),
-        ..Default::default()
-    };
-
-    let cool_blue = Srgba::hex("00FFFF").unwrap();
-
-    let button_styles = Some(ButtonStyles {
-        background_color: Srgba::hex("333333").unwrap().into(),
-        hover_background_color: Srgba::hex("232323").unwrap().into(),
-        press_background_color: Srgba::hex("111111").unwrap().into(),
-        ..Default::default()
-    });
-    let style = Node {
-        border: UiRect::all(Val::Px(2.0)),
-        width: Val::Px(500.0),
-        height: Val::Px(70.0),
-        align_self: AlignSelf::Center,
-        margin: UiRect::top(Val::Px(20.0)),
-        ..Default::default()
-    };
-
     commands
         .spawn((
             Name::new("Pause Menu"),
-            Node {
-                flex_direction: FlexDirection::Column,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_content: AlignContent::Center,
-                row_gap: Val::Px(20.0),
-                ..Default::default()
-            },
+            backdrop(BACKDROP_COLOR),
             GlobalZIndex(100),
-            BackgroundColor(
-                Srgba {
-                    red: 0.0,
-                    green: 0.0,
-                    blue: 0.0,
-                    alpha: 0.3,
-                }
-                .into(),
-            ),
             PauseMenu,
             OpenMenu::new(0),
             ShowCursor,
         ))
         .with_children(|p| {
-            p.spawn((
-                BorderColor::all(cool_blue),
-                style.clone(),
-                CosmosButton {
-                    button_styles: button_styles.clone(),
-                    text: Some(("RESUME".into(), text_style.clone(), Default::default())),
-                    ..Default::default()
-                },
-            ))
-            .observe(resume);
+            p.spawn((Name::new("Pause Panel"), panel(420.0))).with_children(|p| {
+                panel_header(p, &font, "Paused");
 
-            p.spawn((
-                BorderColor::all(cool_blue),
-                style.clone(),
-                CosmosButton {
-                    button_styles: button_styles.clone(),
-                    text: Some(("SETTINGS".into(), text_style.clone(), Default::default())),
+                p.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0),
+                    padding: UiRect::all(Val::Px(24.0)),
                     ..Default::default()
-                },
-            ))
-            .observe(settings_clicked);
+                })
+                .with_children(|p| {
+                    let (btn, node) = menu_button(&font, "Resume", ButtonStyles::primary());
+                    p.spawn((
+                        CosmosButton {
+                            text: btn.text.clone().map(|(text, _, color)| (text, text_font(&font, 24.0), color)),
+                            ..btn
+                        },
+                        Node {
+                            height: Val::Px(62.0),
+                            ..node
+                        },
+                    ))
+                    .observe(resume);
 
-            p.spawn((
-                BorderColor::all(cool_blue),
-                style.clone(),
-                CosmosButton {
-                    button_styles: button_styles.clone(),
-                    text: Some(("DISCONNECT".into(), text_style.clone(), Default::default())),
-                    ..Default::default()
-                },
-            ))
-            .observe(disconnect_clicked);
+                    p.spawn(menu_button(&font, "Settings", ButtonStyles::subtle()))
+                        .observe(settings_clicked);
 
-            p.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: Val::Px(64.0),
-                    left: Val::Px(64.0),
-                    width: Val::Px(128.0),
-                    height: Val::Px(128.0),
-                    ..Default::default()
-                },
-                CosmosButton {
-                    image: Some(ImageNode {
-                        image: load_friend_image.0.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            ))
-            .observe(|_: On<ButtonEvent>, mut commands: Commands| {
-                commands.spawn((Name::new("Steam Invite Friends UI"), InviteFriendsUiBundle::default()));
+                    p.spawn((
+                        Name::new("Invite Friends Button"),
+                        menu_button(&font, "Invite Friends", ButtonStyles::subtle()),
+                    ))
+                    .observe(|_: On<ButtonEvent>, mut commands: Commands| {
+                        commands.spawn((Name::new("Steam Invite Friends UI"), InviteFriendsUiBundle::default()));
+                    });
+
+                    p.spawn(divider());
+
+                    p.spawn(menu_button(&font, "Disconnect", ButtonStyles::subtle_danger()))
+                        .observe(disconnect_clicked);
+                });
             });
         });
 }
@@ -212,21 +158,8 @@ fn settings_clicked(_trigger: On<ButtonEvent>, mut commands: Commands, mut q_pau
 
     commands.spawn((
         Name::new("Pause Menu Settings"),
-        BackgroundColor(
-            Srgba {
-                red: 0.0,
-                green: 0.0,
-                blue: 0.0,
-                alpha: 0.3,
-            }
-            .into(),
-        ),
+        backdrop(BACKDROP_COLOR),
         GlobalZIndex(101),
-        Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..Default::default()
-        },
         OpenMenu::new(1),
         NeedsSettingsAdded,
         PauseMenuSettingsMenu,
@@ -267,20 +200,8 @@ pub enum CloseMenusSet {
     CloseMenus,
 }
 
-#[derive(Resource)]
-struct LoadFriendImage(Handle<Image>);
-
 pub(super) fn register(app: &mut App) {
     app.configure_sets(Update, CloseMenusSet::CloseMenus);
-
-    load_assets::<Image, LoadFriendImage, 1>(
-        app,
-        GameState::Loading,
-        ["cosmos/images/ui/invite_friends.png"],
-        |mut commands, [handle]| {
-            commands.insert_resource(LoadFriendImage(handle.0));
-        },
-    );
 
     app.add_systems(
         Update,

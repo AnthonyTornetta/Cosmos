@@ -12,7 +12,7 @@ use cosmos_core::{
     netty::{NettyChannelClient, cosmos_encoder, server::ServerLobby, system_sets::NetworkingSystemsSet},
     physics::location::Location,
     state::GameState,
-    structure::{Structure, ship::pilot::Pilot},
+    structure::Structure,
 };
 
 use crate::{
@@ -22,7 +22,7 @@ use crate::{
 
 fn get_inventory_mut<'a>(
     identifier: InventoryIdentifier,
-    q_inventory: &'a mut Query<&mut Inventory, (Without<Pilot>, Without<HeldItemStack>)>,
+    q_inventory: &'a mut Query<&mut Inventory, Without<HeldItemStack>>,
     q_structure: &'a Query<&Structure>,
 ) -> Option<(Entity, Mut<'a, Inventory>)> {
     match identifier {
@@ -49,7 +49,7 @@ fn get_inventory_mut<'a>(
 
 fn get_many_inventories_mut<'a, const N: usize>(
     identifiers: [InventoryIdentifier; N],
-    q_inventory: &'a mut Query<&mut Inventory, (Without<Pilot>, Without<HeldItemStack>)>,
+    q_inventory: &'a mut Query<&mut Inventory, Without<HeldItemStack>>,
     q_structure: &'a Query<&Structure>,
 ) -> Option<([Mut<'a, Inventory>; N], [Entity; N])> {
     let ents = identifiers
@@ -75,7 +75,7 @@ fn get_many_inventories_mut<'a, const N: usize>(
 
 fn listen_for_inventory_messages(
     mut commands: Commands,
-    mut q_inventory: Query<&mut Inventory, (Without<Pilot>, Without<HeldItemStack>)>,
+    mut q_inventory: Query<&mut Inventory, Without<HeldItemStack>>,
     q_structure: Query<&Structure>,
     mut q_held_item: Query<&mut Inventory, With<HeldItemStack>>,
     mut server: ResMut<RenetServer>,

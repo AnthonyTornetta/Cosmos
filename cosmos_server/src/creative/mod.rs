@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use cosmos_core::{
-    creative::{CreativeTrashHeldItem, GrabCreativeItemMessage},
+    creative::{CreativeItemDestination, CreativeTrashHeldItem, GrabCreativeItemMessage},
     ecs::sets::FixedUpdateSet,
     entities::player::creative::Creative,
     inventory::{HeldItemStack, Inventory, itemstack::ItemShouldHaveData},
@@ -45,6 +45,7 @@ fn on_grab_creative_item(
     mut commands: Commands,
     q_children: Query<&Children>,
     mut q_held_item: Query<&mut Inventory, With<HeldItemStack>>,
+    mut q_player_inventory: Query<&mut Inventory, Without<HeldItemStack>>,
 ) {
     for ev in nevr_grab_item.read() {
         let Some(player) = lobby.player_from_id(ev.client_id) else {
@@ -62,12 +63,34 @@ fn on_grab_creative_item(
             continue;
         };
 
-        if let Some(mut inv) = HeldItemStack::get_held_is_inventory_mut(player, &q_children, &mut q_held_item) {
-            inv.take_itemstack_at(0, &mut commands);
+        let quantity = ev.quantity.min(item.max_stack_size());
 
-            inv.insert_item_at(0, item, ev.quantity.min(item.max_stack_size()), &mut commands, &needs_data);
-        } else {
-            error!("Missing held item inventory!");
+        match ev.destination {
+            CreativeItemDestination::HeldItem => {
+                if let Some(mut inv) = HeldItemStack::get_held_is_inventory_mut(player, &q_children, &mut q_held_item) {
+                    inv.take_itemstack_at(0, &mut commands);
+
+                    inv.insert_item_at(0, item, quantity, &mut commands, &needs_data);
+                } else {
+                    error!("Missing held item inventory!");
+                }
+            }
+            CreativeItemDestination::InventorySlot(slot) => {
+                let Ok(mut inv) = q_player_inventory.get_mut(player) else {
+                    error!("Missing player inventory!");
+                    continue;
+                };
+
+                let slot = slot as usize;
+                if slot >= inv.len() {
+                    info!("Bad inventory slot");
+                    continue;
+                }
+
+                inv.take_itemstack_at(slot, &mut commands);
+
+                inv.insert_item_at(slot, item, quantity, &mut commands, &needs_data);
+            }
         }
     }
 }

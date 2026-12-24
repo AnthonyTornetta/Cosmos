@@ -1,7 +1,11 @@
 use bevy::prelude::*;
 use cosmos_core::{ecs::NeedsDespawned, state::GameState};
 
-use crate::ui::font::DefaultFont;
+use crate::ui::{
+    components::toast::{ToastKind, spawn_toast},
+    constants::PANEL_TEXT,
+    font::DefaultFont,
+};
 
 #[derive(Message, Debug)]
 pub struct ShowInfoPopup {
@@ -42,16 +46,20 @@ fn init_error_list(mut commands: Commands) {
         Name::new("Popup List"),
         PopupsList,
         Node {
-            top: Val::Px(50.0),
-            right: Val::Px(0.0),
+            top: Val::Px(24.0),
+            right: Val::Px(16.0),
             position_type: PositionType::Absolute,
             flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(10.0),
             ..Default::default()
         },
+        Pickable::IGNORE,
+        // Above any open windows, since these are often the result of something done in one
+        GlobalZIndex(30),
     ));
 }
 
-const WIDTH: f32 = 500.0;
+const WIDTH: f32 = 380.0;
 
 fn show_error(
     font: Res<DefaultFont>,
@@ -66,47 +74,23 @@ fn show_error(
 
         info!("{ev:?}");
 
+        let kind = match ev.popup_type {
+            PopupType::Error => ToastKind::Error,
+            PopupType::Success => ToastKind::Success,
+        };
+
         commands.entity(ent).with_children(|p| {
-            p.spawn((
-                Popup(0.0),
+            spawn_toast(
+                p,
+                &font,
+                kind,
+                [(ev.text.clone(), PANEL_TEXT)],
                 Node {
                     width: Val::Px(WIDTH),
-                    height: Val::Px(150.0),
-                    margin: UiRect::all(Val::Px(30.0)),
                     ..Default::default()
                 },
-                BackgroundColor(
-                    match ev.popup_type {
-                        PopupType::Error => Srgba {
-                            red: 1.0,
-                            green: 0.3,
-                            blue: 0.3,
-                            alpha: 0.7,
-                        },
-                        PopupType::Success => Srgba {
-                            red: 0.3,
-                            green: 1.0,
-                            blue: 1.0,
-                            alpha: 0.7,
-                        },
-                    }
-                    .into(),
-                ),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Node {
-                        margin: UiRect::all(Val::Px(30.0)),
-                        ..Default::default()
-                    },
-                    Text::new(ev.text.clone()),
-                    TextFont {
-                        font: font.get().into(),
-                        font_size: FontSize::Px(24.0),
-                        ..Default::default()
-                    },
-                ));
-            });
+                Popup(0.0),
+            );
         });
     }
 }

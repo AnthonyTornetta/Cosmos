@@ -773,12 +773,13 @@ fn recursively_sync_transforms_and_locations(
 
     let my_loc = *my_loc;
     let my_g_rot = parent_g_rot * local_rotation;
-    let my_prev_loc = my_prev_loc.map(|x| x.0).unwrap_or(my_loc);
 
     if let Ok(children) = q_children.get(ent) {
         for child in children.iter() {
+            // This must be our new location, since our children are positioned relative to our
+            // new transform. Otherwise, they lag one sync behind our movement.
             recursively_sync_transforms_and_locations(
-                my_prev_loc,
+                my_loc,
                 my_g_trans,
                 my_g_rot,
                 child,
@@ -884,4 +885,93 @@ pub(super) fn register(app: &mut App) {
     )
     .add_systems(Startup, register_location_component_hooks)
     .add_systems(FixedPostUpdate, remove_do_physics_done);
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+    use bevy_rapier3d::{
+        plugin::{DefaultRapierContext, RapierConfiguration, RapierPhysicsPlugin, TimestepMode},
+        prelude::*,
+    };
+
+    use super::Anchor;
+    use crate::physics::{
+        location::{Location, SetPosition},
+        player_world::PlayerWorld,
+    };
+
+    #[test]
+    fn child_location_keeps_up_with_moving_parent() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin))
+            .insert_resource(TimestepMode::Fixed {
+                dt: 1.0 / 60.0,
+                substeps: 1,
+            })
+            .add_plugins(RapierPhysicsPlugin::<()>::default().in_fixed_schedule());
+        crate::ecs::register(&mut app);
+        super::super::register(&mut app);
+        app.finish();
+        app.cleanup();
+        app.update();
+
+        let context = app
+            .world_mut()
+            .query_filtered::<Entity, With<DefaultRapierContext>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().get_mut::<RapierConfiguration>(context).unwrap().gravity = Vec3::ZERO;
+
+        let parent_loc = Location::new(Vec3::new(100.0, 0.0, 0.0), Default::default());
+        let rotation = Quat::from_rotation_y(0.7);
+        let offset = Vec3::new(3.0, 1.0, -2.0);
+
+        let parent = app
+            .world_mut()
+            .spawn((
+                parent_loc,
+                SetPosition::Transform,
+                Transform::from_rotation(rotation),
+                RigidBody::Dynamic,
+                Collider::cuboid(0.5, 0.5, 0.5),
+                Velocity::linear(Vec3::Z * 120.0),
+            ))
+            .id();
+        let child = app
+            .world_mut()
+            .spawn((
+                parent_loc + rotation * offset,
+                SetPosition::Transform,
+                Transform::default(),
+                RigidBody::Dynamic,
+                Collider::ball(0.25),
+                LockedAxes::ROTATION_LOCKED,
+                Velocity::zero(),
+                Anchor,
+                ChildOf(parent),
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(context)
+            .insert((PlayerWorld { player: child }, parent_loc));
+
+        for _ in 0..5 {
+            app.world_mut().run_schedule(FixedUpdate);
+
+            let world = app.world();
+            let parent_loc = *world.get::<Location>(parent).unwrap();
+            let child_loc = *world.get::<Location>(child).unwrap();
+            let relative = rotation.inverse() * (child_loc - parent_loc).absolute_coords_f32();
+            assert!(
+                relative.abs_diff_eq(offset, 1.0e-3),
+                "child location relative to parent: {relative}, expected: {offset}"
+            );
+            let local = world.get::<Transform>(child).unwrap().translation;
+            assert!(
+                local.abs_diff_eq(offset, 1.0e-3),
+                "child local translation: {local}, expected: {offset}"
+            );
+        }
+    }
 }

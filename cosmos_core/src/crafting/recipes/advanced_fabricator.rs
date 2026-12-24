@@ -4,7 +4,10 @@ use bevy::prelude::{App, Message, Resource};
 use serde::{Deserialize, Serialize};
 
 use super::basic_fabricator::*;
-use crate::netty::sync::events::netty_event::{IdentifiableMessage, NettyMessage, SyncedMessageImpl};
+use crate::{
+    netty::sync::events::netty_event::{IdentifiableMessage, NettyMessage, SyncedMessageImpl},
+    prelude::StructureBlock,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, Resource)]
 /// Contains all the Advanced Weapons Fabricator recipes.
@@ -49,6 +52,47 @@ impl NettyMessage for SyncAdvancedFabricatorRecipesMessage {
     }
 }
 
+/// Sent to the player that uses an advanced fabricator to craft something.
+#[derive(Message, Debug, Deserialize, Serialize, Clone)]
+pub struct AdvancedFabricatorCraftResultMessage {
+    /// The block that contains the fabricator the player is using
+    pub block: StructureBlock,
+    /// The recipe that was used
+    pub recipe: BasicFabricatorRecipe,
+    /// The quantity they crafted.
+    pub quantity: u32,
+    /// The id of the item crafted
+    pub item_crafted: u16,
+    /// The amount of items that could not be crafted
+    pub leftover: u32,
+}
+
+impl IdentifiableMessage for AdvancedFabricatorCraftResultMessage {
+    fn unlocalized_name() -> &'static str {
+        "cosmos:advanced_fabricator_craft_result_message"
+    }
+}
+
+impl NettyMessage for AdvancedFabricatorCraftResultMessage {
+    fn event_receiver() -> crate::netty::sync::events::netty_event::MessageReceiver {
+        crate::netty::sync::events::netty_event::MessageReceiver::Client
+    }
+
+    #[cfg(feature = "client")]
+    fn needs_entity_conversion() -> bool {
+        true
+    }
+
+    #[cfg(feature = "client")]
+    fn convert_entities_server_to_client(self, mapping: &crate::netty::sync::mapping::NetworkMapping) -> Option<Self> {
+        use crate::netty::sync::mapping::Mappable;
+
+        let block = self.block.map_to_client(mapping).ok()?;
+        Some(Self { block, ..self })
+    }
+}
+
 pub(super) fn register(app: &mut App) {
-    app.add_netty_message::<SyncAdvancedFabricatorRecipesMessage>();
+    app.add_netty_message::<SyncAdvancedFabricatorRecipesMessage>()
+        .add_netty_message::<AdvancedFabricatorCraftResultMessage>();
 }

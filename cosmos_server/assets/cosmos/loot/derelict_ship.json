@@ -1,0 +1,19 @@
+{
+  "n_items": [4, 10],
+  "loot": [
+    { "item": "cosmos:iron_bar", "quantity": [50, 200], "weight": 10 },
+    { "item": "cosmos:copper_bar", "quantity": [50, 200], "weight": 10 },
+    { "item": "cosmos:lead_bar", "quantity": [20, 80], "weight": 4 },
+    { "item": "cosmos:ship_hull_grey", "quantity": [50, 150], "weight": 8 },
+    { "item": "cosmos:ship_hull_black", "quantity": [50, 150], "weight": 8 },
+    { "item": "cosmos:thruster", "quantity": [5, 20], "weight": 5 },
+    { "item": "cosmos:passive_generator", "quantity": [5, 15], "weight": 5 },
+    { "item": "cosmos:plasma_drill", "quantity": [5, 20], "weight": 4 },
+    { "item": "cosmos:laser_cannon", "quantity": [5, 15], "weight": 4 },
+    { "item": "cosmos:missile", "quantity": [10, 40], "weight": 3 },
+    { "item": "cosmos:energy_cell", "quantity": [1, 5], "weight": 4 },
+    { "item": "cosmos:shield_projector", "quantity": [1, 5], "weight": 2 },
+    { "item": "cosmos:shield_generator", "quantity": [2, 8], "weight": 2 },
+    { "item": "cosmos:reactor_cell", "quantity": [1, 3], "weight": 1 }
+  ]
+}

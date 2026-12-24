@@ -5,8 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use bevy::{
-    camera::Hdr, color::palettes::css, core_pipeline::oit::OrderIndependentTransparencySettings, post_process::bloom::Bloom, prelude::*,
-    window::PrimaryWindow,
+    camera::Hdr, core_pipeline::oit::OrderIndependentTransparencySettings, post_process::bloom::Bloom, prelude::*, window::PrimaryWindow,
 };
 use bevy_inspector_egui::bevy_egui::PrimaryEguiContext;
 use bevy_kira_audio::SpatialAudioReceiver;
@@ -126,6 +125,43 @@ pub struct NetworkTick(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SystemSet)]
 pub(crate) struct ClientReceiveGameplay;
+
+#[derive(Component, Debug)]
+/// A player who was created relative to a parent whose [`Location`] isn't known yet.
+///
+/// Until they are attached to that parent, this player's [`Location`] is only an approximation.
+pub(crate) struct AwaitingParent {
+    parent: Entity,
+    offset: Vec3,
+    rotation: Quat,
+}
+
+/// Attaches players to their parent once that parent's [`Location`] is known.
+///
+/// The parent is typically a moving ship, so its location when the player was created can't be
+/// trusted. Instead, wait until we know where it actually is before placing the player.
+fn attach_players_awaiting_parent(
+    mut commands: Commands,
+    q_awaiting: Query<(Entity, &AwaitingParent)>,
+    q_parent_ready: Query<(), With<Location>>,
+) {
+    for (entity, awaiting) in q_awaiting.iter() {
+        if !q_parent_ready.contains(awaiting.parent) {
+            continue;
+        }
+
+        commands.entity(entity).remove::<AwaitingParent>().insert((
+            ChildOf(awaiting.parent),
+            // Our location will be computed from this offset relative to the parent.
+            SetPosition::Location,
+            Transform {
+                translation: awaiting.offset,
+                rotation: awaiting.rotation,
+                ..Default::default()
+            },
+        ));
+    }
+}
 
 #[derive(Debug, Component, Deref)]
 pub(crate) struct LerpTowards(NettyRigidBody);
@@ -314,8 +350,8 @@ pub(crate) fn client_sync_players(
                 body,
                 id,
                 entity: server_entity,
-                parent: server_parent_entity,
                 name,
+                location: loc,
                 render_distance: _,
             } => {
                 // Prevents creation of duplicate players
@@ -324,28 +360,23 @@ pub(crate) fn client_sync_players(
                     continue;
                 }
 
+                // The parent has typically not been sent to us yet, so ensure it has a client
+                // entity for the body to be mapped to.
+                if let NettyRigidBodyLocation::Relative(_, server_parent) = body.location {
+                    network_mapping.client_from_server_or_create(&server_parent, &mut commands);
+                }
+
                 let Ok(body) = body.map_to_client(&network_mapping) else {
                     continue;
                 };
 
                 info!("Player {} ({}) connected!", name.as_str(), id);
 
-                let parent_entity = server_parent_entity.map(|x| network_mapping.client_from_server_or_create(&x, &mut commands));
-
                 // The player entity may have already been created if some of their components were already synced.
                 let mut entity_cmds = if let Some(player_entity) = network_mapping.client_from_server(&server_entity) {
                     commands.entity(player_entity)
                 } else {
                     commands.spawn_empty()
-                };
-
-                let loc = match body.location {
-                    NettyRigidBodyLocation::Absolute(location) => location,
-                    NettyRigidBodyLocation::Relative(rel_trans, entity) => {
-                        let parent_loc = query_body.get(entity).map(|x| x.0.copied()).ok().flatten().unwrap_or_default();
-
-                        parent_loc + rel_trans
-                    }
                 };
 
                 entity_cmds.insert((
@@ -357,13 +388,20 @@ pub(crate) fn client_sync_players(
                     ServerEntity(server_entity),
                 ));
 
-                info!("Got player @ {loc:?}");
+                if let NettyRigidBodyLocation::Relative(offset, parent) = body.location {
+                    // `loc` is only an approximation here, since the parent may have moved since
+                    // the server sent this. The player is placed at this offset from the parent
+                    // once the parent is ready (see `attach_players_awaiting_parent`).
+                    entity_cmds.insert(AwaitingParent {
+                        parent,
+                        offset,
+                        rotation: body.rotation,
+                    });
+                }
+
+                info!("Got player @ {loc:?} ({:?})", body.location);
 
                 let client_entity = entity_cmds.id();
-
-                if let Some(parent_entity) = parent_entity {
-                    entity_cmds.set_parent_in_place(parent_entity);
-                }
 
                 let player_info = PlayerInfo {
                     server_entity,
@@ -647,10 +685,7 @@ pub(crate) fn client_sync_players(
                 ecmds.set_parent_in_place(ship_entity);
             }
             ServerReliableMessages::InvalidReactor { reason } => {
-                hud_messages.display_message(HudMessage::with_colored_string(
-                    format!("Invalid reactor setup: {reason}"),
-                    css::ORANGE_RED.into(),
-                ));
+                hud_messages.display_message(HudMessage::error(format!("Invalid reactor setup: {reason}")));
             }
             ServerReliableMessages::BlockHealthChange { changes } => {
                 take_damage_event_writer.write_batch(changes.into_iter().filter_map(|ev| {
@@ -823,7 +858,7 @@ pub(super) fn register(app: &mut App) {
     )
     .add_systems(
         FixedUpdate,
-        (client_sync_players, lerp_towards)
+        (client_sync_players, lerp_towards, attach_players_awaiting_parent)
             .chain()
             .in_set(ClientReceiveGameplay)
             .in_set(NetworkingSystemsSet::ReceiveMessages)

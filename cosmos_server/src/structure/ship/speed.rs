@@ -7,7 +7,7 @@ use cosmos_core::{
     entities::player::Player,
     physics::location::Location,
     prelude::{Planet, Ship, Structure, StructureLoadingSet},
-    structure::ship::pilot::Pilot,
+    structure::ship::{pilot::Pilot, speed::ShipSpeedLimit},
 };
 
 const DEFAULT_MAX_SHIP_SPEED: f32 = 350.0;
@@ -130,6 +130,25 @@ fn add_max_speed(mut commands: Commands, q_ship: Query<Entity, (With<Ship>, With
     }
 }
 
+/// Keeps the clients' copy of the speed limit up to date.
+fn sync_speed_limit(
+    mut commands: Commands,
+    mut q_ship: Query<(Entity, &MaxShipSpeed, Option<&mut ShipSpeedLimit>), Changed<MaxShipSpeed>>,
+) {
+    for (ent, max_speed, speed_limit) in q_ship.iter_mut() {
+        let limit = ShipSpeedLimit(max_speed.max_speed());
+
+        match speed_limit {
+            Some(mut speed_limit) => {
+                speed_limit.set_if_neq(limit);
+            }
+            None => {
+                commands.entity(ent).insert(limit);
+            }
+        }
+    }
+}
+
 fn limit_speed(mut q_ship: Query<(&mut Velocity, &MaxShipSpeed), (With<Ship>, Or<(Changed<Velocity>, Changed<MaxShipSpeed>)>)>) {
     for (mut vel, max_speed) in q_ship.iter_mut() {
         let max_speed = max_speed.max_speed();
@@ -180,7 +199,9 @@ pub(super) fn register(app: &mut App) {
     )
     .add_systems(
         FixedUpdate,
-        add_planet_modifier.in_set(FixedUpdateSet::PostLocationSyncingPostPhysics),
+        (add_planet_modifier, sync_speed_limit)
+            .chain()
+            .in_set(FixedUpdateSet::PostLocationSyncingPostPhysics),
     )
     .add_systems(FixedUpdate, slowdown_ship_when_no_players_onboard.in_set(FixedUpdateSet::Main));
 }

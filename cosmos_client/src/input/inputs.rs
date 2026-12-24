@@ -136,9 +136,6 @@ pub enum CosmosInputs {
     /// Sends the chat message the user has typed - does not close the chat window
     SendChatMessage,
 
-    /// Instead of crafting 1, the maximum amount will be crafted
-    BulkCraft,
-
     /// Hails the ship you are focused on
     HailShip,
 
@@ -174,10 +171,6 @@ pub enum CosmosInputs {
     /// Uses the alternative placement method for this advanced build mode setting
     AdvancedBuildModeAlternate,
 
-    /// Craft 10 of the item in the fabricator
-    Craft10,
-    /// Craft 100 of the item in the fabricator
-    Craft100,
     /// Shortcut for crafting the item
     PerformCraft,
 
@@ -255,8 +248,6 @@ fn init_input(mut input_handler: ResMut<CosmosInputHandler>) {
     input_handler.set_keycode(CosmosInputs::ToggleChat, KeyCode::Enter);
     input_handler.set_keycode(CosmosInputs::SendChatMessage, KeyCode::Enter);
 
-    input_handler.set_keycode(CosmosInputs::BulkCraft, KeyCode::ShiftLeft);
-
     input_handler.set_keycode(CosmosInputs::HailShip, KeyCode::KeyH);
     input_handler.set_keycode(CosmosInputs::AcceptComsRequest, KeyCode::KeyY);
     input_handler.set_keycode(CosmosInputs::DeclineComsRequest, KeyCode::KeyN);
@@ -277,25 +268,23 @@ fn init_input(mut input_handler: ResMut<CosmosInputHandler>) {
     input_handler.set_keycode(CosmosInputs::AdvancedBuildModeToggle, KeyCode::AltLeft);
     input_handler.set_keycode(CosmosInputs::AdvancedBuildModeAlternate, KeyCode::ShiftLeft);
 
-    input_handler.set_keycode(CosmosInputs::Craft10, KeyCode::ShiftLeft);
-    input_handler.set_keycode(CosmosInputs::Craft100, KeyCode::ControlLeft);
     input_handler.set_keycode(CosmosInputs::PerformCraft, KeyCode::Space);
 
     input_handler.set_keycode(CosmosInputs::ShowDebugText, KeyCode::F3);
 
     if let Ok(current_settings) = fs::read_to_string("settings/controls.toml")
-        && let Ok(parsed_settings) = toml::from_str::<CosmosInputHandler>(&current_settings)
+        && let Some(parsed_settings) = parse_saved_controls(&current_settings)
     {
-        for (k, control) in parsed_settings.0.iter() {
+        for (k, control) in parsed_settings {
             match control {
                 None => {
-                    input_handler.remove_control(*k);
+                    input_handler.remove_control(k);
                 }
                 Some(ControlType::Key(key)) => {
-                    input_handler.set_keycode(*k, *key);
+                    input_handler.set_keycode(k, key);
                 }
                 Some(ControlType::Mouse(mouse)) => {
-                    input_handler.set_mouse_button(*k, *mouse);
+                    input_handler.set_mouse_button(k, mouse);
                 }
             }
         }
@@ -305,6 +294,27 @@ fn init_input(mut input_handler: ResMut<CosmosInputHandler>) {
         "settings/controls.toml",
         toml::to_string_pretty(input_handler.as_ref()).expect("Failed to serialize to toml :("),
     );
+}
+
+/// Parses the saved controls file.
+///
+/// Each control is parsed on its own, so controls that no longer exist are skipped instead of
+/// causing every saved control to be thrown out.
+fn parse_saved_controls(settings: &str) -> Option<Vec<(CosmosInputs, Option<ControlType>)>> {
+    let parsed = toml::from_str::<HashMap<String, Option<ControlType>>>(settings).ok()?;
+
+    Some(
+        parsed
+            .into_iter()
+            .filter_map(|(k, control)| {
+                let input = toml::Value::String(k.clone()).try_into::<CosmosInputs>();
+                if input.is_err() {
+                    warn!("Ignoring unknown control in settings/controls.toml: {k}");
+                }
+                input.ok().map(|input| (input, control))
+            })
+            .collect(),
+    )
 }
 
 #[derive(Resource, Debug, Serialize, Deserialize, Clone, Copy, Reflect)]
@@ -564,4 +574,35 @@ pub(super) fn register(app: &mut App) {
     app.insert_resource(CosmosInputHandler::new())
         .add_systems(Startup, init_input)
         .add_systems(Update, on_change_controls.run_if(resource_exists_and_changed::<CosmosInputHandler>));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_controls_round_trip_and_skip_unknown_controls() {
+        let mut handler = CosmosInputHandler::default();
+        handler.0.insert(CosmosInputs::PerformCraft, Some(ControlType::Key(KeyCode::KeyG)));
+        handler
+            .0
+            .insert(CosmosInputs::ShowDebugText, Some(ControlType::Mouse(MouseButton::Middle)));
+
+        let saved = toml::to_string_pretty(&handler).expect("Serializes");
+        // The same format a control that's been removed from the game would have been saved in
+        let saved = format!("{saved}\n[RemovedControl]\nKey = \"ShiftLeft\"\n");
+
+        let mut parsed = parse_saved_controls(&saved).expect("Parses despite the unknown control");
+        parsed.sort_by_key(|(k, _)| *k);
+
+        assert_eq!(parsed.len(), 2);
+        assert!(matches!(
+            parsed[0],
+            (CosmosInputs::PerformCraft, Some(ControlType::Key(KeyCode::KeyG)))
+        ));
+        assert!(matches!(
+            parsed[1],
+            (CosmosInputs::ShowDebugText, Some(ControlType::Mouse(MouseButton::Middle)))
+        ));
+    }
 }

@@ -1,4 +1,4 @@
-use bevy::{color::palettes::css, ecs::relationship::RelatedSpawnerCommands, prelude::*};
+use bevy::{ecs::relationship::RelatedSpawnerCommands, prelude::*};
 use cosmos_core::{
     ecs::{NeedsDespawned, sets::FixedUpdateSet},
     entities::player::Player,
@@ -15,306 +15,170 @@ use cosmos_core::{
 
 use crate::ui::{
     components::{
-        button::{ButtonEvent, CosmosButton},
+        button::{ButtonEvent, ButtonStyles, CosmosButton},
         modal::{
             Modal,
             confirm_modal::{ConfirmModal, ConfirmModalComplete},
             text_modal::{TextModal, TextModalComplete},
         },
+        panel::{menu_button, text_font},
         text_input::InputType,
     },
+    constants::{CONTROL_RADIUS, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT, PANEL_ROW, PANEL_TEXT, SECTION_RADIUS},
     font::DefaultFont,
     hud::error::ShowInfoPopup,
 };
+
+/// One of the inset boxes the faction tab is split into
+fn section(width: Option<f32>) -> (Node, BackgroundColor) {
+    (
+        Node {
+            width: width.map(Val::Px).unwrap_or(Val::Auto),
+            flex_grow: if width.is_some() { 0.0 } else { 1.0 },
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(10.0),
+            padding: UiRect::all(Val::Px(20.0)),
+            border_radius: BorderRadius::all(Val::Px(SECTION_RADIUS)),
+            ..Default::default()
+        },
+        BackgroundColor(PANEL_INSET_BACKGROUND),
+    )
+}
+
+/// A row in one of the lists (members, invites)
+fn list_row() -> (Node, BackgroundColor) {
+    (
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(8.0),
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+            ..Default::default()
+        },
+        BackgroundColor(PANEL_ROW),
+    )
+}
+
+/// A small button that fits in a [`list_row`]
+fn row_button(font: &DefaultFont, text: &str, styles: ButtonStyles) -> (CosmosButton, Node) {
+    let (btn, node) = menu_button(font, text, styles);
+    (
+        CosmosButton {
+            text: btn.text.map(|(text, _, color)| (text, text_font(font, 17.0), color)),
+            ..btn
+        },
+        Node {
+            width: Val::Auto,
+            height: Val::Px(38.0),
+            padding: UiRect::horizontal(Val::Px(14.0)),
+            border_radius: BorderRadius::all(Val::Px(CONTROL_RADIUS)),
+            ..node
+        },
+    )
+}
+
+/// The muted heading of a [`section`]
+fn section_label(font: &DefaultFont, text: &str) -> impl Bundle {
+    (Text::new(text), text_font(font, 17.0), TextColor(PANEL_MUTED_TEXT))
+}
+
+/// Lays out the sections side by side
+fn sections_row() -> Node {
+    Node {
+        flex_grow: 1.0,
+        min_height: Val::Px(0.0),
+        column_gap: Val::Px(24.0),
+        padding: UiRect::new(Val::Px(24.0), Val::Px(24.0), Val::Px(0.0), Val::Px(24.0)),
+        ..Default::default()
+    }
+}
 
 #[derive(Component)]
 #[require(Node)]
 pub struct FactionDisplay;
 
 fn render_with_faction(p: &mut RelatedSpawnerCommands<ChildOf>, faction: &Faction, font: &DefaultFont) {
-    p.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        margin: UiRect::all(Val::Px(20.0)),
-        ..Default::default()
-    })
-    .with_children(|p| {
-        p.spawn((
-            Text::new(faction.name()),
-            Node {
-                margin: UiRect::bottom(Val::Px(20.0)),
-                ..Default::default()
-            },
-            TextFont {
-                font_size: FontSize::Px(32.0),
-                font: font.get().into(),
-                ..Default::default()
-            },
-            TextColor(css::AQUA.into()),
-        ));
+    p.spawn(sections_row()).with_children(|p| {
+        p.spawn(section(Some(320.0))).with_children(|p| {
+            p.spawn((
+                Text::new(faction.name()),
+                text_font(font, 28.0),
+                TextColor(PANEL_TEXT),
+                Node {
+                    margin: UiRect::bottom(Val::Px(10.0)),
+                    ..Default::default()
+                },
+            ));
 
-        p.spawn(Node {
-            flex_grow: 1.0,
-            ..Default::default()
-        })
-        .with_children(|p| {
-            p.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                margin: UiRect::right(Val::Px(10.0)),
-                ..Default::default()
-            })
-            .with_children(|p| {
-                p.spawn((
-                    BackgroundColor(css::AQUA.into()),
-                    Node {
-                        padding: UiRect::all(Val::Px(8.0)),
-                        margin: UiRect::bottom(Val::Px(10.0)),
-                        ..Default::default()
-                    },
-                    CosmosButton {
-                        text: Some((
-                            "Invite to Faction".into(),
-                            TextFont {
-                                font_size: FontSize::Px(24.0),
-                                font: font.get().into(),
-                                ..Default::default()
-                            },
-                            TextColor(css::BLACK.into()),
-                        )),
-                        ..Default::default()
-                    },
-                ))
+            p.spawn(menu_button(font, "Invite to Faction", ButtonStyles::subtle()))
                 .observe(on_invite_to_faction);
-
-                p.spawn((
-                    BackgroundColor(css::DARK_RED.into()),
-                    Node {
-                        padding: UiRect::all(Val::Px(8.0)),
-                        margin: UiRect::bottom(Val::Px(10.0)),
-                        ..Default::default()
-                    },
-                    CosmosButton {
-                        text: Some((
-                            "Leave Faction".into(),
-                            TextFont {
-                                font_size: FontSize::Px(24.0),
-                                font: font.get().into(),
-                                ..Default::default()
-                            },
-                            Default::default(),
-                        )),
-                        ..Default::default()
-                    },
-                ))
+            p.spawn(menu_button(font, "Leave Faction", ButtonStyles::subtle_danger()))
                 .observe(on_leave_faction);
-            });
+        });
 
-            p.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                margin: UiRect::left(Val::Px(10.0)),
-                ..Default::default()
-            })
-            .with_children(|p| {
-                p.spawn((
-                    Text::new("Members"),
-                    TextFont {
-                        font_size: FontSize::Px(24.0),
-                        font: font.get().into(),
-                        ..Default::default()
-                    },
-                    Node {
-                        margin: UiRect::bottom(Val::Px(20.0)),
-                        ..Default::default()
-                    },
-                ));
+        p.spawn(section(None)).with_children(|p| {
+            p.spawn(section_label(font, "Members"));
 
-                for player in faction.players() {
-                    p.spawn((
-                        Text::new(player.name()),
-                        TextFont {
-                            font_size: FontSize::Px(16.0),
-                            font: font.get().into(),
-                            ..Default::default()
-                        },
-                        Node {
-                            margin: UiRect::bottom(Val::Px(20.0)),
-                            ..Default::default()
-                        },
-                    ));
-                }
-            });
+            for player in faction.players() {
+                p.spawn(list_row()).with_children(|p| {
+                    p.spawn((Text::new(player.name()), text_font(font, 19.0), TextColor(PANEL_TEXT)));
+                });
+            }
         });
     });
 }
 
 fn render_no_faction(p: &mut RelatedSpawnerCommands<ChildOf>, font: &DefaultFont, invites: Option<&FactionInvites>, factions: &Factions) {
-    p.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        margin: UiRect::all(Val::Px(50.0)),
-        ..Default::default()
-    })
-    .with_children(|p| {
-        p.spawn((
-            Text::new("No Faction"),
-            TextFont {
-                font_size: FontSize::Px(24.0),
-                font: font.get().into(),
-                ..Default::default()
-            },
-            Node {
-                margin: UiRect::bottom(Val::Px(20.0)),
-                ..Default::default()
-            },
-        ));
-
-        p.spawn((
-            BackgroundColor(css::AQUA.into()),
-            Node {
-                padding: UiRect::all(Val::Px(8.0)),
-                margin: UiRect::bottom(Val::Px(10.0)),
-                ..Default::default()
-            },
-            CosmosButton {
-                text: Some((
-                    "Create Faction".into(),
-                    TextFont {
-                        font_size: FontSize::Px(24.0),
-                        font: font.get().into(),
-                        ..Default::default()
-                    },
-                    TextColor(css::BLACK.into()),
-                )),
-                ..Default::default()
-            },
-        ))
-        .observe(on_create_faction_click);
-    });
-
-    p.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            margin: UiRect::all(Val::Px(50.0)),
-            flex_grow: 1.0,
-            ..Default::default()
-        },
-        Name::new("Invites"),
-    ))
-    .with_children(|p| {
-        let Some(invites) = invites else {
+    p.spawn(sections_row()).with_children(|p| {
+        p.spawn(section(Some(320.0))).with_children(|p| {
             p.spawn((
-                Text::new("No Faction Invites."),
-                TextFont {
-                    font_size: FontSize::Px(24.0),
-                    font: font.get().into(),
-                    ..Default::default()
-                },
+                Text::new("You aren't in a faction."),
+                text_font(font, 20.0),
+                TextColor(PANEL_MUTED_TEXT),
                 Node {
-                    margin: UiRect::bottom(Val::Px(20.0)),
+                    margin: UiRect::bottom(Val::Px(10.0)),
                     ..Default::default()
                 },
             ));
-            return;
-        };
-        if invites.is_empty() {
-            p.spawn((
-                Text::new("No Faction Invites."),
-                TextFont {
-                    font_size: FontSize::Px(24.0),
-                    font: font.get().into(),
-                    ..Default::default()
-                },
-                Node {
-                    margin: UiRect::bottom(Val::Px(20.0)),
-                    ..Default::default()
-                },
-            ));
-            return;
-        }
 
-        p.spawn((
-            Text::new("Faction Invites"),
-            TextFont {
-                font_size: FontSize::Px(24.0),
-                font: font.get().into(),
-                ..Default::default()
-            },
-            Node {
-                margin: UiRect::bottom(Val::Px(20.0)),
-                ..Default::default()
-            },
-        ));
+            p.spawn(menu_button(font, "Create Faction", ButtonStyles::primary()))
+                .observe(on_create_faction_click);
+        });
 
-        for faction_invite in invites.iter() {
-            let Some(faction) = factions.from_id(&faction_invite) else {
-                continue;
-            };
+        p.spawn((section(None), Name::new("Invites"))).with_children(|p| {
+            p.spawn(section_label(font, "Faction Invites"));
 
-            p.spawn((
-                Name::new("Invites"),
-                Node {
-                    margin: UiRect::bottom(Val::Px(20.0)),
-                    ..Default::default()
-                },
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Text::new(faction.name()),
-                    TextFont {
-                        font_size: FontSize::Px(24.0),
-                        font: font.get().into(),
-                        ..Default::default()
-                    },
-                    Node { ..Default::default() },
-                ));
+            let invites = invites.into_iter().flat_map(|x| x.iter()).collect::<Vec<_>>();
 
-                p.spawn((
-                    BackgroundColor(css::AQUA.into()),
-                    Node {
-                        padding: UiRect::all(Val::Px(8.0)),
-                        margin: UiRect::horizontal(Val::Px(5.0)),
-                        ..Default::default()
-                    },
-                    faction_invite,
-                    CosmosButton {
-                        text: Some((
-                            "JOIN".into(),
-                            TextFont {
-                                font_size: FontSize::Px(24.0),
-                                font: font.get().into(),
-                                ..Default::default()
-                            },
-                            TextColor(css::BLACK.into()),
-                        )),
-                        ..Default::default()
-                    },
-                ))
-                .observe(on_accept_invite);
+            if invites.is_empty() {
+                p.spawn((Text::new("No faction invites."), text_font(font, 19.0), TextColor(PANEL_MUTED_TEXT)));
+                return;
+            }
 
-                p.spawn((
-                    BackgroundColor(css::RED.into()),
-                    Node {
-                        padding: UiRect::all(Val::Px(8.0)),
-                        margin: UiRect::horizontal(Val::Px(5.0)),
-                        ..Default::default()
-                    },
-                    faction_invite,
-                    CosmosButton {
-                        text: Some((
-                            "DECLINE".into(),
-                            TextFont {
-                                font_size: FontSize::Px(24.0),
-                                font: font.get().into(),
-                                ..Default::default()
-                            },
-                            TextColor(css::WHITE.into()),
-                        )),
-                        ..Default::default()
-                    },
-                ))
-                .observe(on_decline_invite);
-            });
-        }
+            for faction_invite in invites {
+                let Some(faction) = factions.from_id(&faction_invite) else {
+                    continue;
+                };
+
+                p.spawn((Name::new("Invite"), list_row())).with_children(|p| {
+                    p.spawn((
+                        Text::new(faction.name()),
+                        text_font(font, 19.0),
+                        TextColor(PANEL_TEXT),
+                        Node {
+                            flex_grow: 1.0,
+                            ..Default::default()
+                        },
+                    ));
+
+                    p.spawn((faction_invite, row_button(font, "Decline", ButtonStyles::subtle_danger())))
+                        .observe(on_decline_invite);
+                    p.spawn((faction_invite, row_button(font, "Join", ButtonStyles::primary())))
+                        .observe(on_accept_invite);
+                });
+            }
+        });
     });
 }
 

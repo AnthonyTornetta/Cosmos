@@ -2,9 +2,13 @@
 //!
 //! Use [`checkbox`] to create one.
 
-use bevy::{color::palettes::css, prelude::*};
+use bevy::prelude::*;
 
-use crate::ui::UiSystemSet;
+use crate::ui::{
+    UiSystemSet,
+    constants::{CHECK, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND},
+    font::DefaultFont,
+};
 
 #[derive(Component, Default, Debug)]
 #[require(Node)]
@@ -39,22 +43,46 @@ impl Checkbox {
 pub fn checkbox(checkbox: Checkbox) -> impl Bundle {
     (
         Node {
-            width: Val::Px(20.0),
-            height: Val::Px(20.0),
-            border: UiRect::all(Val::Px(2.0)),
+            width: Val::Px(24.0),
+            height: Val::Px(24.0),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(6.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
             ..Default::default()
         },
-        BackgroundColor(css::DARK_GRAY.into()),
-        BorderColor::all(css::LIGHT_GREY),
+        BackgroundColor(PANEL_INSET_BACKGROUND),
+        BorderColor::all(PANEL_DIVIDER),
         checkbox,
         Pickable::default(),
     )
 }
 
-fn on_add_checkbox(q_added: Query<Entity, Added<Checkbox>>, mut commands: Commands) {
-    for e in q_added.iter() {
+#[derive(Component)]
+/// The check mark shown inside a checked [`Checkbox`]
+struct CheckMark(Entity);
+
+fn on_add_checkbox(q_added: Query<(Entity, &Checkbox), Added<Checkbox>>, mut commands: Commands, font: Res<DefaultFont>) {
+    for (e, cb) in q_added.iter() {
+        let mark = commands
+            .spawn((
+                Name::new("Check Mark"),
+                Text::new(CHECK.to_string()),
+                TextFont {
+                    font: font.get().into(),
+                    font_size: FontSize::Px(16.0),
+                    ..Default::default()
+                },
+                TextColor(PANEL_BACKGROUND),
+                if cb.get() { Visibility::Inherited } else { Visibility::Hidden },
+                Pickable::IGNORE,
+                ChildOf(e),
+            ))
+            .id();
+
         commands
             .entity(e)
+            .insert(CheckMark(mark))
             .observe(|on: On<PointerClick>, mut q_checkbox: Query<&mut Checkbox>| {
                 let Ok(mut cb) = q_checkbox.get_mut(on.entity) else {
                     return;
@@ -65,15 +93,23 @@ fn on_add_checkbox(q_added: Query<Entity, Added<Checkbox>>, mut commands: Comman
     }
 }
 
-fn on_change_checkbox(mut q_changed: Query<(&Checkbox, &mut BackgroundColor), Changed<Checkbox>>) {
-    for (cb, mut bg) in q_changed.iter_mut() {
-        match cb {
-            Checkbox::Enabled => {
-                bg.0 = css::AQUA.into();
-            }
-            Checkbox::Disabled => {
-                bg.0 = css::DARK_GREY.into();
-            }
+fn on_change_checkbox(
+    mut q_changed: Query<(&Checkbox, &mut BackgroundColor, &mut BorderColor, Option<&CheckMark>), Changed<Checkbox>>,
+    mut q_visibility: Query<&mut Visibility>,
+) {
+    for (cb, mut bg, mut border, mark) in q_changed.iter_mut() {
+        let checked = cb.get();
+
+        if checked {
+            bg.0 = PANEL_ACCENT;
+            *border = BorderColor::all(PANEL_ACCENT);
+        } else {
+            bg.0 = PANEL_INSET_BACKGROUND;
+            *border = BorderColor::all(PANEL_DIVIDER);
+        }
+
+        if let Some(mut vis) = mark.and_then(|m| q_visibility.get_mut(m.0).ok()) {
+            *vis = if checked { Visibility::Inherited } else { Visibility::Hidden };
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Client-side laser cannon system logic
 
-use bevy::{asset::LoadState, color::palettes::css, prelude::*};
+use bevy::{asset::LoadState, prelude::*};
 use cosmos_core::{
     ecs::NeedsDespawned,
     netty::client::LocalPlayer,
@@ -116,7 +116,6 @@ fn render_lockon_status(
     lockon_graphic: Res<MissileLauncherLockonGraphic>,
     q_piloting: Query<(&HoveredSystem, &Pilot), With<LocalPlayer>>,
     q_systems: Query<(&StructureSystems, &StructureSystemOrdering)>,
-    q_child_of: Query<&ChildOf>,
     q_missile_focus: Query<&MissileLauncherFocus>,
     q_missile_focus_ui: Query<(Entity, &MissileFocusUi)>,
     mut q_style: Query<(&mut Node, &mut ImageNode)>,
@@ -141,13 +140,7 @@ fn render_lockon_status(
     let Some(missile_focus) = ordering
         .get_slot(hovered_system.hovered_system_index as u32)
         .and_then(|id| systems.get_system_entity(id))
-        .and_then(|system_ent| {
-            q_child_of
-                .get(system_ent)
-                .map(|system_ent| system_ent.parent())
-                .and_then(|ship| q_missile_focus.get(ship))
-                .ok()
-        })
+        .and_then(|system_ent| q_missile_focus.get(system_ent).ok())
     else {
         if let Ok((ent, _)) = focus_ui {
             commands.entity(ent).insert(NeedsDespawned);
@@ -323,7 +316,7 @@ fn listen_for_errors_firing(mut evr_missile_launcher_failer: MessageReader<Missi
     for ev in evr_missile_launcher_failer.read() {
         match ev {
             MissileSystemFailure::NoAmmo => {
-                hud_messages.display_message(HudMessage::with_colored_string("No missiles to fire!", css::RED.into()));
+                hud_messages.display_message(HudMessage::error("No missiles to fire!"));
             }
         }
     }
