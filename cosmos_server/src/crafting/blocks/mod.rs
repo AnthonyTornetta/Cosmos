@@ -54,7 +54,10 @@ fn craft_from_inventory(
             let input_item = items.from_numeric_id(input_item);
             let (input_leftover, _) =
                 inventory.take_and_remove_item(input_item, input.quantity as usize * input_multiplier as usize, commands);
-            assert_eq!(input_leftover, 0, "Invalid crafting occurred! Input Leftover ({input_leftover}) != 0");
+            assert_eq!(
+                input_leftover, 0,
+                "Invalid crafting occurred! Input Leftover ({input_leftover}) != 0"
+            );
         }
 
         let (this_leftover, _) = inventory.insert_item(item, this_qty_crafted as u16, commands, needs_data);

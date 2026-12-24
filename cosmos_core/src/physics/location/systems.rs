@@ -968,7 +968,10 @@ mod tests {
                 "child location relative to parent: {relative}, expected: {offset}"
             );
             let local = world.get::<Transform>(child).unwrap().translation;
-            assert!(local.abs_diff_eq(offset, 1.0e-3), "child local translation: {local}, expected: {offset}");
+            assert!(
+                local.abs_diff_eq(offset, 1.0e-3),
+                "child local translation: {local}, expected: {offset}"
+            );
         }
     }
 }

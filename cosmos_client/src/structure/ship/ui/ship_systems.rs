@@ -223,7 +223,12 @@ pub(super) fn attach_ui(
 /// Highlights the selected system, and the one being hovered
 fn style_system_rows(
     mut q_rows: Query<
-        (Has<ActiveSystem>, Option<&PickingInteraction>, &mut BackgroundColor, &mut BorderColor),
+        (
+            Has<ActiveSystem>,
+            Option<&PickingInteraction>,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
         With<StructureSystemMarker>,
     >,
 ) {
@@ -325,12 +330,6 @@ fn listen_button_inputs(
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        (
-            attach_ui,
-            on_change_structure_systems,
-            listen_button_inputs,
-            style_system_rows,
-        )
-            .run_if(in_state(GameState::Playing)),
+        (attach_ui, on_change_structure_systems, listen_button_inputs, style_system_rows).run_if(in_state(GameState::Playing)),
     );
 }

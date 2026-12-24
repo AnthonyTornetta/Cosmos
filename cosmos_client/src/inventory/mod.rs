@@ -44,8 +44,7 @@ use crate::{
             window::{GuiWindow, GuiWindowTitleBar, UiWindowSystemSet},
         },
         constants::{
-            CONTROL_RADIUS, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_RADIUS, PANEL_SELECTED,
-            PANEL_TEXT,
+            CONTROL_RADIUS, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_RADIUS, PANEL_SELECTED, PANEL_TEXT,
         },
         font::DefaultFont,
         item_renderer::{CustomHoverTooltip, NoHoverTooltip, RenderItem},
@@ -378,53 +377,47 @@ fn toggle_inventory_rendering(
                         },
                     ));
 
-                    p.spawn((
-                        Name::new("Creative Tabs Right"),
-                        creative_tab_strip(CreativeTabSide::Right),
-                    ))
-                    .with_children(|p| {
-                        let storage_id = items.from_id("cosmos:shop").map(|x| x.id()).unwrap_or_default();
-
-                        p.spawn((
-                            RenderItem { item_id: storage_id },
-                            CustomHoverTooltip::new("Search"),
-                            Name::new("Search Button"),
-                            creative_tab_button(false),
-                            ItemCategoryMarker::Search,
-                        ))
-                        .observe(on_click_creative_category);
-                    });
-
-                    p.spawn((
-                        Name::new("Creative Tabs"),
-                        creative_tab_strip(CreativeTabSide::Left),
-                    ))
-                    .with_children(|p| {
-                        let storage_id = items.from_id("cosmos:storage").map(|x| x.id()).unwrap_or_default();
-
-                        p.spawn((
-                            RenderItem { item_id: storage_id },
-                            CustomHoverTooltip::new("Inventory"),
-                            Name::new("Main Inventory Button"),
-                            creative_tab_button(true),
-                            ItemCategoryMarker::Inventory,
-                        ))
-                        .observe(on_click_creative_category);
-
-                        for cat in sorted_categories.iter() {
-                            let category_symbol = items.from_id(cat.item_icon_id()).map(|x| x.id()).unwrap_or_default();
-                            let name = category_names.get_name_or_unlocalized(cat);
+                    p.spawn((Name::new("Creative Tabs Right"), creative_tab_strip(CreativeTabSide::Right)))
+                        .with_children(|p| {
+                            let storage_id = items.from_id("cosmos:shop").map(|x| x.id()).unwrap_or_default();
 
                             p.spawn((
-                                RenderItem { item_id: category_symbol },
-                                Name::new(format!("Category {name} button")),
-                                CustomHoverTooltip::new(name),
+                                RenderItem { item_id: storage_id },
+                                CustomHoverTooltip::new("Search"),
+                                Name::new("Search Button"),
                                 creative_tab_button(false),
-                                ItemCategoryMarker::Category(cat.id()),
+                                ItemCategoryMarker::Search,
                             ))
                             .observe(on_click_creative_category);
-                        }
-                    });
+                        });
+
+                    p.spawn((Name::new("Creative Tabs"), creative_tab_strip(CreativeTabSide::Left)))
+                        .with_children(|p| {
+                            let storage_id = items.from_id("cosmos:storage").map(|x| x.id()).unwrap_or_default();
+
+                            p.spawn((
+                                RenderItem { item_id: storage_id },
+                                CustomHoverTooltip::new("Inventory"),
+                                Name::new("Main Inventory Button"),
+                                creative_tab_button(true),
+                                ItemCategoryMarker::Inventory,
+                            ))
+                            .observe(on_click_creative_category);
+
+                            for cat in sorted_categories.iter() {
+                                let category_symbol = items.from_id(cat.item_icon_id()).map(|x| x.id()).unwrap_or_default();
+                                let name = category_names.get_name_or_unlocalized(cat);
+
+                                p.spawn((
+                                    RenderItem { item_id: category_symbol },
+                                    Name::new(format!("Category {name} button")),
+                                    CustomHoverTooltip::new(name),
+                                    creative_tab_button(false),
+                                    ItemCategoryMarker::Category(cat.id()),
+                                ))
+                                .observe(on_click_creative_category);
+                            }
+                        });
 
                     p.spawn((
                         Name::new("Rendered Item Category (Search)"),
@@ -437,11 +430,7 @@ fn toggle_inventory_rendering(
                         SelectedTab(ItemCategoryMarker::Search),
                     ))
                     .with_children(|p| {
-                        p.spawn((
-                            SearchGrid,
-                            slot_grid(n_slots_per_row),
-                        ))
-                        .with_children(|slots| {
+                        p.spawn((SearchGrid, slot_grid(n_slots_per_row))).with_children(|slots| {
                             let mut sorted_items = items.iter().collect::<Vec<_>>();
                             sorted_items.sort_by_key(|x| x.unlocalized_name());
                             for item in sorted_items {
@@ -462,8 +451,7 @@ fn toggle_inventory_rendering(
                             SelectedTab(ItemCategoryMarker::Category(cat.id())),
                         ))
                         .with_children(|p| {
-                            p.spawn(slot_grid(n_slots_per_row))
-                            .with_children(|slots| {
+                            p.spawn(slot_grid(n_slots_per_row)).with_children(|slots| {
                                 let mut sorted_items = items
                                     .iter()
                                     .filter(|x| x.category() == Some(cat.unlocalized_name()))
@@ -487,8 +475,7 @@ fn toggle_inventory_rendering(
                     SelectedTab(ItemCategoryMarker::Inventory),
                 ));
                 non_hotbar_ecmds.with_children(|p| {
-                    p.spawn(slot_grid(n_slots_per_row))
-                    .with_children(|slots| {
+                    p.spawn(slot_grid(n_slots_per_row)).with_children(|slots| {
                         for (slot_number, slot) in inventory
                             .iter()
                             .enumerate()

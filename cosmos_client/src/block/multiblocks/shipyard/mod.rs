@@ -334,7 +334,11 @@ fn create_shipyard_ui(
 ) {
     match state {
         None => {
-            p.spawn((Text::new("Select a blueprint to build"), text_font(font, 18.0), TextColor(PANEL_MUTED_TEXT)));
+            p.spawn((
+                Text::new("Select a blueprint to build"),
+                text_font(font, 18.0),
+                TextColor(PANEL_MUTED_TEXT),
+            ));
 
             let ship_blueprints = player_inv
                 .iter()
@@ -394,7 +398,11 @@ fn create_shipyard_ui(
                             p.spawn((Text::new(bp.name.clone()), text_font(font, 22.0), TextColor(PANEL_TEXT)));
 
                             if let Some(creator) = creator {
-                                p.spawn((Text::new(format!("By {creator}")), text_font(font, 16.0), TextColor(PANEL_MUTED_TEXT)));
+                                p.spawn((
+                                    Text::new(format!("By {creator}")),
+                                    text_font(font, 16.0),
+                                    TextColor(PANEL_MUTED_TEXT),
+                                ));
                             }
 
                             p.spawn((

@@ -778,10 +778,7 @@ fn handle_craft_results(
 
         status.0 = Some(if leftover != 0 {
             (
-                format!(
-                    "Not enough inventory space for {} more {name}.",
-                    format_number(leftover as u64)
-                ),
+                format!("Not enough inventory space for {} more {name}.", format_number(leftover as u64)),
                 false,
             )
         } else {
@@ -914,7 +911,12 @@ fn rebuild_recipe_list(
                     ))
                     .with_children(|p| {
                         p.spawn((Text::new(name), text_font(&font, 20.0), TextColor(PANEL_TEXT), Pickable::IGNORE));
-                        p.spawn((Text::new(inputs), text_font(&font, 14.0), TextColor(PANEL_MUTED_TEXT), Pickable::IGNORE));
+                        p.spawn((
+                            Text::new(inputs),
+                            text_font(&font, 14.0),
+                            TextColor(PANEL_MUTED_TEXT),
+                            Pickable::IGNORE,
+                        ));
                     });
 
                     p.spawn((
