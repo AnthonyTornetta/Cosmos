@@ -26,7 +26,7 @@ use crate::{
                 Modal,
                 confirm_modal::{ConfirmModal, ConfirmModalComplete},
             },
-            scollable_container::ScrollBox,
+            scrollable_container::ScrollBox,
             window::GuiWindow,
         },
         font::DefaultFont,

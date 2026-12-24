@@ -21,7 +21,7 @@ use crate::{
         OpenMenu,
         components::{
             button::{ButtonEvent, CosmosButton},
-            scollable_container::ScrollBox,
+            scrollable_container::ScrollBox,
             show_cursor::ShowCursor,
             text_input::TextInput,
         },

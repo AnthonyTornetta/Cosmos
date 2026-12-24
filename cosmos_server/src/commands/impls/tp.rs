@@ -1,6 +1,6 @@
 use crate::commands::{
     CosmosCommandSent, SendCommandMessageMessage, ServerCommand,
-    parser::location_parser::{CommandLocation, parse_location},
+    parser::location_parser::{CommandLocation, LOCATION_COMMAND_HELP, parse_trailing_location},
     prelude::{ArgumentError, CommandMessage, CosmosCommandType, create_cosmos_command},
 };
 use bevy::prelude::*;
@@ -26,7 +26,7 @@ impl CosmosCommandType for TeleportCommand {
             return Err(ArgumentError::TooFewArguments);
         }
 
-        let mut args = ev.args.as_slice();
+        let args = ev.args.as_slice();
 
         if args.len() == 1 {
             return Ok(TeleportCommand {
@@ -42,23 +42,13 @@ impl CosmosCommandType for TeleportCommand {
             });
         }
 
-        let target = if args.len() == 4 || args.len() == 7 {
-            let target = args[0].to_owned();
-            args = &args[1..];
-            Some(target)
+        let (target, loc_start) = if args.len() == 4 || args.len() == 7 {
+            (Some(args[0].to_owned()), 1)
         } else {
-            None
+            (None, 0)
         };
 
-        let loc = match parse_location(args) {
-            Ok((loc, n)) => {
-                if n != args.len() {
-                    return Err(ArgumentError::TooManyArguments);
-                }
-                loc
-            }
-            Err(e) => return Err(e),
-        };
+        let loc = parse_trailing_location(args, loc_start)?;
 
         Ok(TeleportCommand {
             loc: TpLocation::Position(loc),
@@ -71,8 +61,8 @@ pub(super) fn register(app: &mut App) {
     create_cosmos_command::<TeleportCommand, _>(
         ServerCommand::new(
             "cosmos:tp",
-            "(target) [player/location]",
-            "Spawns the given entity type at this location.",
+            format!("(target) [player/{LOCATION_COMMAND_HELP}]"),
+            "Teleports the target (or self if no taret specified) to the specified player or location.",
         ),
         app,
         |mut evw_send_message: MessageWriter<SendCommandMessageMessage>,

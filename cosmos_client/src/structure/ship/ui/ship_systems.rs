@@ -13,7 +13,7 @@ use crate::{
     ui::{
         components::{
             button::{ButtonEvent, CosmosButton},
-            // scollable_container::ScrollBox,
+            // scrollable_container::ScrollBox,
         },
         font::DefaultFont,
         item_renderer::{CustomHoverTooltip, RenderItem},

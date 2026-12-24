@@ -1,18 +1,43 @@
-use bevy::{color::palettes::css, prelude::*};
-use bevy_renet::RenetClient;
+//! The shop menu. Used by both shop blocks and shop NPCs.
+//!
+//! The menu displays the [`Shop`] component of the entity it's opened for. That component is
+//! synced from the server, so the menu stays up to date as stock changes.
+//!
+//! Layout:
+//! ```text
+//! ┌──────────────────────────────────────────────────────────────┐
+//! │ Shop Name                                   CREDITS $1,000  X │
+//! │ [ Buy | Sell ]  [ Search...                                 ] │
+//! │ ┌ Item ─────────────── Stock ── Price ┐ ┌ Details ──────────┐ │
+//! │ │ [ico] Laser Cannon    1,000     $20 │ │ [icon] Name        │ │
+//! │ │ [ico] Reactor Cell      126     $45 │ │ Price / Stock / Own│ │
+//! │ │ ...                                 │ │ [-10][-1][ 6 ][+1].│ │
+//! │ │                                     │ │ Total / After      │ │
+//! │ │                                     │ │ [      Buy       ] │ │
+//! │ └─────────────────────────────────────┘ └────────────────────┘ │
+//! └──────────────────────────────────────────────────────────────┘
+//! ```
+
+use bevy::{picking::hover::PickingInteraction, prelude::*};
 use cosmos_core::{
     economy::Credits,
     ecs::NeedsDespawned,
     inventory::Inventory,
-    item::Item,
-    netty::{NettyChannelClient, client::LocalPlayer, cosmos_encoder},
-    registry::{Registry, identifiable::Identifiable},
-    shop::{Shop, ShopEntry, netty::ClientShopMessages},
+    item::{Item, item_category::ItemCategory},
+    netty::{
+        client::LocalPlayer,
+        sync::events::client_event::{NettyMessageReceived, NettyMessageWriter},
+    },
+    registry::Registry,
+    shop::{
+        Shop, ShopEntry,
+        netty::{OpenShopMessage, ShopTransactionError, ShopTransactionKind, ShopTransactionMessage, ShopTransactionResultMessage},
+    },
     state::GameState,
-    structure::structure_block::StructureBlock,
 };
 
 use crate::{
+    entities::npc::interact::TalkingToNpc,
     lang::Lang,
     ui::{
         OpenMenu, UiSystemSet,
@@ -20,157 +45,71 @@ use crate::{
             Disabled,
             button::{ButtonEvent, ButtonStyles, CosmosButton},
             focus::OnSpawnFocus,
-            scollable_container::ScrollBox,
-            slider::Slider,
-            text_input::{InputType, TextInput},
-            window::GuiWindow,
+            scrollable_container::ScrollBox,
+            show_cursor::ShowCursor,
+            text_input::{InputType, PlaceholderText, TextInput},
+        },
+        constants::{
+            CREDITS_COLOR, CROSS, NEGATIVE_COLOR, PANEL_ACCENT, PANEL_BACKGROUND, PANEL_DIVIDER, PANEL_INSET_BACKGROUND, PANEL_MUTED_TEXT,
+            PANEL_TEXT, POSITIVE_COLOR,
         },
         font::DefaultFont,
-        item_renderer::RenderItem,
+        item_renderer::{NoHoverTooltip, RenderItem},
         reactivity::{BindValue, BindValues, ReactableFields, ReactableValue, add_reactable_type},
     },
 };
 
-use super::{PurchasedMessage, SoldMessage};
+const BUY_COLOR: Color = Color::srgb(0.18, 0.55, 0.35);
+const BUY_HOVER_COLOR: Color = Color::srgb(0.22, 0.65, 0.42);
+const SELL_COLOR: Color = Color::srgb(0.72, 0.48, 0.14);
+const SELL_HOVER_COLOR: Color = Color::srgb(0.84, 0.57, 0.19);
+const DISABLED_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
+const ROW_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.03);
+const ROW_HOVER_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.09);
+const SELECTED_COLOR: Color = Color::srgba(0.478, 0.827, 0.863, 0.2);
 
-#[derive(Message)]
-pub(super) struct OpenShopUiMessage {
-    pub shop: Shop,
-    pub structure_block: StructureBlock,
+#[derive(Message, Debug, Clone, Copy)]
+/// Opens the shop menu, closing any shop menu that is already open.
+///
+/// The server can also open a shop menu via [`OpenShopMessage`].
+pub struct OpenShopUiMessage {
+    /// The entity with the [`Shop`] component
+    pub shop: Entity,
+    /// The NPC the player is trading with, if they opened this by talking to one. The player is
+    /// considered to still be talking to the NPC while this shop is open.
+    pub npc: Option<Entity>,
 }
 
 #[derive(Component, Debug)]
+/// The root of an open shop menu
 struct ShopUi {
-    shop: Shop,
-    /// # ⚠️ WARNING ⚠️
-    ///
-    /// This refers to the server's entity NOT the client's
-    structure_block: StructureBlock,
-    selected_item: Option<SelectedItem>,
+    /// The entity with the [`Shop`] component. The menu displays this component, so it stays up to
+    /// date as the server syncs changes to it.
+    shop: Entity,
 }
 
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct SelectedItemName(String);
-
-impl ReactableValue for SelectedItemName {
-    fn as_value(&self) -> String {
-        self.0.clone()
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        new_value.clone_into(&mut self.0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct SearchItemQuery(String);
-
-impl ReactableValue for SearchItemQuery {
-    fn as_value(&self) -> String {
-        self.0.clone()
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        new_value.clone_into(&mut self.0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct SelectedItemDescription(String);
-
-impl ReactableValue for SelectedItemDescription {
-    fn as_value(&self) -> String {
-        self.0.clone()
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        new_value.clone_into(&mut self.0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct SelectedItemMaxQuantity(u32);
-
-impl ReactableValue for SelectedItemMaxQuantity {
-    fn as_value(&self) -> String {
-        format!("{}", self.0)
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        self.0 = new_value.parse().unwrap_or(0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct PricePerUnit(u32);
-
-impl ReactableValue for PricePerUnit {
-    fn as_value(&self) -> String {
-        format!("{}", self.0)
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        self.0 = new_value.parse().unwrap_or(0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct NetCredits(i64);
-
-impl ReactableValue for NetCredits {
-    fn as_value(&self) -> String {
-        format!("{}", self.0)
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        self.0 = new_value.parse().unwrap_or(0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct AmountSelected(u64);
-
-impl ReactableValue for AmountSelected {
-    fn as_value(&self) -> String {
-        format!("{}", self.0)
-    }
-
-    fn set_from_value(&mut self, new_value: &str) {
-        self.0 = new_value.parse().unwrap_or(0);
-    }
-}
-
-#[derive(Reflect, Component, PartialEq, Eq, Clone, Copy)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ShopMode {
+    #[default]
     Buy,
     Sell,
 }
 
-impl ReactableValue for ShopMode {
-    fn as_value(&self) -> String {
-        match *self {
-            Self::Buy => "BUY",
-            Self::Sell => "SELL",
-        }
-        .into()
-    }
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct SelectedItem(Option<u16>);
 
-    fn set_from_value(&mut self, new_value: &str) {
-        match new_value {
-            "BUY" => *self = Self::Buy,
-            "SELL" => *self = Self::Sell,
-            _ => {
-                error!("Invalid buy/sell state: {new_value} (Valid types are 'BUY' or 'SELL'.");
-                *self = Self::Buy;
-            }
-        }
-    }
+#[derive(Component, Debug, Default)]
+struct ShopStatus {
+    /// A transaction was sent to the server and we're waiting on the response
+    pending: bool,
+    /// The outcome of the last transaction, and if it was successful
+    message: Option<(String, bool)>,
 }
 
-#[derive(Reflect, Component, PartialEq, Eq, Default)]
-struct ShopModeSign(String);
+#[derive(Component, Debug, PartialEq, Eq, Default)]
+struct ShopSearch(String);
 
-impl ReactableValue for ShopModeSign {
+impl ReactableValue for ShopSearch {
     fn as_value(&self) -> String {
         self.0.clone()
     }
@@ -180,1019 +119,1307 @@ impl ReactableValue for ShopModeSign {
     }
 }
 
-#[derive(Component)]
-struct ShopUiEntity(Entity);
+#[derive(Component, Debug, PartialEq, Eq, Default)]
+struct ShopQuantity(u32);
 
-#[derive(Component)]
-struct ShopEntities {
-    variables: Entity,
-    contents_entity: Entity,
-    buy_sell_button: Entity,
-}
+impl ReactableValue for ShopQuantity {
+    fn as_value(&self) -> String {
+        self.0.to_string()
+    }
 
-#[derive(Debug)]
-struct SelectedItem {
-    entry: ShopEntry,
-}
-
-fn open_shop_ui(mut commands: Commands, mut ev_reader: MessageMutator<OpenShopUiMessage>, q_open_shops: Query<Entity, With<ShopUi>>) {
-    for ev in ev_reader.read() {
-        let shop = std::mem::take(&mut ev.shop);
-
-        for ent in q_open_shops.iter() {
-            commands.entity(ent).insert(NeedsDespawned);
-        }
-
-        commands.spawn((
-            OpenMenu::new(0),
-            ShopUi {
-                shop,
-                selected_item: None,
-                structure_block: ev.structure_block,
-            },
-        ));
+    fn set_from_value(&mut self, new_value: &str) {
+        self.0 = new_value.parse().unwrap_or(0);
     }
 }
 
-fn render_shop_ui(
-    mut commands: Commands,
-    q_shop_ui: Query<(&ShopUi, Entity), Added<ShopUi>>,
-    player_credits: Query<(Entity, &Credits), With<LocalPlayer>>,
-    default_font: Res<DefaultFont>,
-) {
-    let Ok((shop_ui, ui_ent)) = q_shop_ui.single() else {
-        return;
-    };
+#[derive(Component, Debug, PartialEq, Eq, Default)]
+struct ShopMaxQuantity(u32);
 
-    let Ok((player_entity, credits)) = player_credits.single() else {
-        error!("Missing credits on player?");
-        return;
-    };
+impl ReactableValue for ShopMaxQuantity {
+    fn as_value(&self) -> String {
+        self.0.to_string()
+    }
 
-    let name = &shop_ui.shop.name;
+    fn set_from_value(&mut self, new_value: &str) {
+        self.0 = new_value.parse().unwrap_or(0);
+    }
+}
 
-    let text_style = TextFont {
-        font_size: FontSize::Px(32.0),
-        font: default_font.clone().into(),
-        ..Default::default()
-    };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextField {
+    ShopName,
+    Credits,
+    StockHeader,
+    PriceHeader,
+    DetailName,
+    DetailCategory,
+    DetailPrice,
+    DetailStockLabel,
+    DetailStock,
+    DetailOwned,
+    Total,
+    BalanceAfter,
+    Status,
+    ConfirmLabel,
+}
 
-    let text_style_small = TextFont {
-        font_size: FontSize::Px(24.0),
-        font: default_font.clone().into(),
-        ..Default::default()
-    };
+#[derive(Component, Debug, Clone, Copy)]
+/// A piece of text in the shop menu that is updated based on the shop's state
+struct ShopText {
+    ui: Entity,
+    field: TextField,
+}
 
-    let ui_variables_entity = ui_ent;
+#[derive(Component, Debug, Clone, Copy)]
+/// Only displayed when an item is (or isn't) selected
+struct DetailToggle {
+    ui: Entity,
+    visible_when_selected: bool,
+}
 
-    let mut shop_entities = ShopEntities {
-        variables: ui_variables_entity,
-        contents_entity: Entity::PLACEHOLDER,
-        buy_sell_button: Entity::PLACEHOLDER,
-    };
+#[derive(Component, Debug)]
+struct DetailIcon(Entity);
 
-    commands
-        .entity(ui_ent)
-        .insert((
-            SelectedItemName::default(),
-            SelectedItemDescription::default(),
-            SelectedItemMaxQuantity::default(),
-            NetCredits::default(),
-            AmountSelected::default(),
-            PricePerUnit::default(),
-            SearchItemQuery::default(),
-            ShopModeSign("- $".into()),
+#[derive(Component, Debug)]
+struct ItemList(Entity);
+
+#[derive(Component, Debug)]
+struct ItemRow {
+    ui: Entity,
+    item_id: u16,
+}
+
+#[derive(Component, Debug)]
+struct ModeTab {
+    ui: Entity,
+    mode: ShopMode,
+}
+
+#[derive(Component, Debug)]
+struct ConfirmButton(Entity);
+
+#[derive(Debug, Clone, Copy)]
+enum QuantityChange {
+    Add(i64),
+    Max,
+}
+
+#[derive(Component, Debug)]
+struct QuantityButton {
+    ui: Entity,
+    change: QuantityChange,
+}
+
+#[derive(Component, Debug)]
+struct CloseShopButton(Entity);
+
+#[derive(Debug, Clone, Copy)]
+/// A shop entry, as seen from the perspective of the current [`ShopMode`].
+struct ModeEntry {
+    item_id: u16,
+    price_per: u32,
+    /// For buying, this is the shop's stock. For selling, this is how many the shop will buy
+    /// (`None` = unlimited).
+    limit: Option<u32>,
+}
+
+fn mode_entry(entry: &ShopEntry, mode: ShopMode) -> Option<ModeEntry> {
+    match (entry, mode) {
+        (
+            &ShopEntry::Selling {
+                item_id,
+                max_quantity_selling,
+                price_per,
+            },
             ShopMode::Buy,
-        ))
-        .insert((
-            Name::new("Shop UI"),
-            BackgroundColor(Srgba::hex("2D2D2D").unwrap().into()),
-            Node {
-                width: Val::Px(1000.0),
-                height: Val::Px(800.0),
-                margin: UiRect {
-                    // Centers it vertically
-                    top: Val::Auto,
-                    bottom: Val::Auto,
-                    left: Val::Auto,
-                    right: Val::Auto,
-                },
-                ..Default::default()
+        ) => Some(ModeEntry {
+            item_id,
+            price_per,
+            limit: Some(max_quantity_selling),
+        }),
+        (
+            &ShopEntry::Buying {
+                item_id,
+                max_quantity_buying,
+                price_per,
             },
-            GuiWindow {
-                title: name.into(),
-                body_styles: Node {
+            ShopMode::Sell,
+        ) => Some(ModeEntry {
+            item_id,
+            price_per,
+            limit: max_quantity_buying,
+        }),
+        _ => None,
+    }
+}
+
+fn find_mode_entry(shop: &Shop, mode: ShopMode, item_id: u16) -> Option<ModeEntry> {
+    shop.contents
+        .iter()
+        .filter_map(|e| mode_entry(e, mode))
+        .find(|e| e.item_id == item_id)
+}
+
+/// Formats a number with thousands separators (1234567 -> "1,234,567")
+fn format_number(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i != 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn format_credits(n: u64) -> String {
+    format!("${}", format_number(n))
+}
+
+fn count_owned(inventory: &Inventory, item_id: u16) -> u32 {
+    inventory
+        .iter()
+        .flatten()
+        .filter(|x| x.item_id() == item_id)
+        .map(|x| x.quantity() as u32)
+        .sum()
+}
+
+fn text_font(font: &DefaultFont, size: f32) -> TextFont {
+    TextFont {
+        font: font.get().into(),
+        font_size: FontSize::Px(size),
+        ..Default::default()
+    }
+}
+
+/// Children of buttons shouldn't steal clicks from the button itself
+const IGNORE_PICKING: Pickable = Pickable {
+    should_block_lower: false,
+    is_hoverable: false,
+};
+
+fn open_shop_ui(
+    mut commands: Commands,
+    mut evr_open: MessageReader<OpenShopUiMessage>,
+    mut nevr_open: MessageReader<NettyMessageReceived<OpenShopMessage>>,
+    q_open_shops: Query<Entity, With<ShopUi>>,
+) {
+    // Only the most recent one matters
+    let Some((shop, npc)) = evr_open
+        .read()
+        .map(|ev| (ev.shop, ev.npc))
+        .chain(nevr_open.read().map(|ev| (ev.shop, None)))
+        .last()
+    else {
+        return;
+    };
+
+    for ent in q_open_shops.iter() {
+        commands.entity(ent).insert(NeedsDespawned);
+    }
+
+    let mut ecmds = commands.spawn((
+        Name::new("Shop UI"),
+        ShopUi { shop },
+        ShopMode::default(),
+        SelectedItem::default(),
+        ShopStatus::default(),
+        ShopSearch::default(),
+        ShopQuantity::default(),
+        ShopMaxQuantity::default(),
+    ));
+
+    if let Some(npc) = npc {
+        ecmds.insert(TalkingToNpc(npc));
+    }
+}
+
+fn build_shop_ui(mut commands: Commands, q_added: Query<Entity, Added<ShopUi>>, font: Res<DefaultFont>) {
+    for ui in q_added.iter() {
+        let title_font = text_font(&font, 32.0);
+        let header_font = text_font(&font, 18.0);
+        let body_font = text_font(&font, 20.0);
+        let small_font = text_font(&font, 16.0);
+
+        commands
+            .entity(ui)
+            .insert((
+                OpenMenu::new(0),
+                ShowCursor,
+                GlobalZIndex(5),
+                BackgroundColor(PANEL_BACKGROUND),
+                BorderColor::all(PANEL_ACCENT),
+                Node {
+                    width: Val::Px(1100.0),
+                    max_width: Val::Percent(92.0),
+                    height: Val::Px(720.0),
+                    max_height: Val::Percent(90.0),
+                    margin: UiRect::AUTO,
+                    border: UiRect::all(Val::Px(2.0)),
+                    border_radius: BorderRadius::all(Val::Px(16.0)),
                     flex_direction: FlexDirection::Column,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        ))
-        .with_children(|p| {
-            p.spawn(Node {
-                height: Val::Px(50.0),
-                ..Default::default()
-            })
-            .with_children(|p| {
-                p.spawn((
-                    ShopUiEntity(ui_ent),
-                    Node {
-                        flex_grow: 1.0,
-                        ..Default::default()
-                    },
-                    CosmosButton {
-                        button_styles: Some(ButtonStyles {
-                            background_color: Srgba::hex("880000").unwrap().into(),
-                            hover_background_color: Srgba::hex("880000").unwrap().into(),
-                            press_background_color: Srgba::hex("880000").unwrap().into(),
-                            ..Default::default()
-                        }),
-                        text: Some(("Sell".into(), text_style.clone(), Default::default())),
-                        ..Default::default()
-                    },
-                ))
-                .observe(click_sell_tab);
-
-                p.spawn((
-                    ShopUiEntity(ui_ent),
-                    Node {
-                        flex_grow: 1.0,
-                        ..Default::default()
-                    },
-                    CosmosButton {
-                        button_styles: Some(ButtonStyles {
-                            background_color: css::DARK_GREEN.into(),
-                            hover_background_color: css::DARK_GREEN.into(),
-                            press_background_color: css::DARK_GREEN.into(),
-                            ..Default::default()
-                        }),
-                        text: Some(("Buy".into(), text_style.clone(), Default::default())),
-                        ..Default::default()
-                    },
-                ))
-                .observe(click_buy_tab);
-            });
-
-            p.spawn((
-                Name::new("Body"),
-                BorderColor::all(Srgba::hex("1C1C1C").unwrap()),
-                Node {
-                    border: UiRect {
-                        bottom: Val::Px(4.0),
-                        top: Val::Px(4.0),
-                        ..Default::default()
-                    },
-                    flex_grow: 1.0,
-                    ..Default::default()
-                },
-            ))
-            .with_children(|body| {
-                body.spawn((
-                    Name::new("Main Stuff"),
-                    Node {
-                        flex_grow: 1.0,
-                        padding: UiRect {
-                            left: Val::Px(40.0),
-                            right: Val::Px(40.0),
-                            top: Val::Px(20.0),
-                            bottom: Val::Px(20.0),
-                        },
-                        ..Default::default()
-                    },
-                ))
-                .with_children(|body| {
-                    body.spawn((
-                        Name::new("Description section"),
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            flex_grow: 1.0,
-                            ..Default::default()
-                        },
-                    ))
-                    .with_children(|p| {
-                        p.spawn((
-                            Name::new("Item Name"),
-                            BindValues::<SelectedItemName>::new(vec![BindValue::new(
-                                ui_variables_entity,
-                                ReactableFields::Text { section: 0 },
-                            )]),
-                            Text::new("Select an item..."),
-                            text_style.clone(),
-                            Node {
-                                margin: UiRect {
-                                    bottom: Val::Px(10.0),
-                                    top: Val::Px(10.0),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            },
-                        ));
-
-                        p.spawn((
-                            Name::new("Item picture"),
-                            ShopRenderedItem,
-                            Node {
-                                width: Val::Px(128.0),
-                                height: Val::Px(128.0),
-                                ..Default::default()
-                            },
-                        ));
-
-                        p.spawn((
-                            Name::new("Description"),
-                            BindValues::<SelectedItemDescription>::new(vec![BindValue::new(
-                                ui_variables_entity,
-                                ReactableFields::Text { section: 0 },
-                            )]),
-                            Text::new(""),
-                            text_style_small.clone(),
-                            Node {
-                                margin: UiRect {
-                                    bottom: Val::Px(30.0),
-                                    top: Val::Px(10.0),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            },
-                        ));
-
-                        p.spawn((
-                            Text::new("Stats"),
-                            text_style.clone(),
-                            Node {
-                                margin: UiRect {
-                                    bottom: Val::Px(10.0),
-                                    top: Val::Px(10.0),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            },
-                        ));
-
-                        p.spawn((
-                            Text::new(""),
-                            text_style_small.clone(),
-                            Node {
-                                margin: UiRect {
-                                    left: Val::Px(20.0),
-                                    bottom: Val::Px(10.0),
-                                    top: Val::Px(10.0),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            },
-                        ));
-                    });
-                });
-
-                body.spawn((
-                    Name::new("Shop Categories"),
-                    BackgroundColor(Srgba::hex("1C1C1C").unwrap().into()),
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        width: Val::Px(500.0),
-                        border: UiRect {
-                            left: Val::Px(4.0),
-                            ..Default::default()
-                        },
-                        padding: UiRect::new(Val::Px(10.0), Val::Px(0.0), Val::Px(10.0), Val::Px(10.0)),
-                        ..Default::default()
-                    },
-                ))
-                .with_children(|body| {
-                    body.spawn((
-                        Name::new("Stock Header Text"),
-                        Label,
-                        Text::new("Stock"),
-                        text_style.clone(),
-                        Node {
-                            margin: UiRect {
-                                bottom: Val::Px(10.0),
-                                top: Val::Px(10.0),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        },
-                    ));
-
-                    body.spawn((
-                        Name::new("Search Text Box"),
-                        OnSpawnFocus,
-                        BindValues::<SearchItemQuery>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Value)]),
-                        BorderColor::all(Srgba::hex("111111").unwrap()),
-                        BackgroundColor(Srgba::hex("555555").unwrap().into()),
-                        TextInput {
-                            input_type: InputType::Text { max_length: Some(20) },
-                            ..Default::default()
-                        },
-                        TextFont {
-                            font_size: FontSize::Px(24.0),
-                            ..text_style.clone()
-                        },
-                        Node {
-                            border: UiRect::all(Val::Px(2.0)),
-                            padding: UiRect {
-                                top: Val::Px(4.0),
-                                bottom: Val::Px(4.0),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        },
-                    ));
-
-                    body.spawn((
-                        Name::new("Items List"),
-                        Node {
-                            flex_grow: 1.0,
-                            margin: UiRect::top(Val::Px(10.0)),
-                            ..Default::default()
-                        },
-                        ScrollBox { ..Default::default() },
-                    ))
-                    .with_children(|p| {
-                        shop_entities.contents_entity = p
-                            .spawn((
-                                Name::new("Contents"),
-                                Node {
-                                    padding: UiRect::all(Val::Px(10.0)),
-                                    flex_direction: FlexDirection::Column,
-                                    ..Default::default()
-                                },
-                            ))
-                            .id();
-                    });
-                });
-            });
-
-            p.spawn((
-                Name::new("Footer"),
-                Node {
-                    padding: UiRect::top(Val::Px(10.0)),
-                    // height: Val::Px(170.0),
                     ..Default::default()
                 },
             ))
             .with_children(|p| {
-                p.spawn(Node {
-                    // WIERDNESS:
-                    width: Val::Percent(0.0),
-                    flex_grow: 4.0,
-                    /*
-                       Explanation:
-
-                       Idk why it works like this, but if I make width auto and flex_grow: 2.0 (which are what they are supposed to be),
-                       when the text changes its length the container width changes, which it shouldnt.
-
-                       However, by randomly guessing i found that a width of 0 and flex_grow of 4.0 (???) makes it look like
-                       flex_grow 2.0 and its width isn't effected by the size of the text. Idk why.
-                    */
-                    // END WEIRDNESS
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect {
-                        bottom: Val::Px(10.0),
-                        top: Val::Px(0.0),
-                        left: Val::Px(20.0),
-                        right: Val::Px(20.0),
+                // Header
+                p.spawn((
+                    Name::new("Header"),
+                    BorderColor::all(PANEL_DIVIDER),
+                    Node {
+                        padding: UiRect::new(Val::Px(24.0), Val::Px(16.0), Val::Px(16.0), Val::Px(16.0)),
+                        border: UiRect::bottom(Val::Px(1.0)),
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..Default::default()
                     },
-                    ..Default::default()
-                })
+                ))
                 .with_children(|p| {
-                    p.spawn(Node {
-                        padding: UiRect {
-                            left: Val::Px(20.0),
-                            bottom: Val::Px(10.0),
-                            ..Default::default()
+                    p.spawn((
+                        Name::new("Shop Name"),
+                        ShopText {
+                            ui,
+                            field: TextField::ShopName,
                         },
+                        Text::new(""),
+                        title_font.clone(),
+                        TextColor(PANEL_TEXT),
+                    ));
+
+                    p.spawn(Node {
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(20.0),
                         ..Default::default()
                     })
                     .with_children(|p| {
-                        p.spawn((
-                            Name::new("Credits amount"),
-                            BindValues::<Credits>::new(vec![BindValue::new(player_entity, ReactableFields::Text { section: 1 })]),
-                            Text::new("$"),
-                            text_style.clone(),
-                        ))
-                        .with_children(|p| {
-                            p.spawn((TextSpan::new(format!("{}", credits.amount())), text_style.clone()));
-                        });
-                    });
-
-                    p.spawn((
-                        BindValues::<ShopModeSign>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Text { section: 0 })]),
-                        BindValues::<PricePerUnit>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Text { section: 1 })]),
-                        BindValues::<AmountSelected>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Text { section: 3 })]),
-                        Text::new(""),
-                        Node {
-                            bottom: Val::Px(10.0),
-                            ..Default::default()
-                        },
-                        text_style.clone(),
-                    ))
-                    .with_children(|p| {
-                        p.spawn((TextSpan::new(""), text_style.clone()));
-                        p.spawn((TextSpan::new(" x "), text_style.clone()));
-                        p.spawn((TextSpan::new(""), text_style.clone()));
-                    });
-
-                    p.spawn((
-                        BorderColor::all(Srgba::hex("555555").unwrap()),
-                        Node {
-                            border: UiRect {
-                                top: Val::Px(5.0),
-                                ..Default::default()
-                            },
-                            padding: UiRect {
-                                top: Val::Px(10.0),
-                                left: Val::Px(20.0),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        },
-                    ))
-                    .with_children(|p| {
-                        p.spawn((
-                            BindValues::<NetCredits>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Text { section: 1 })]),
-                            Text::new("$"),
-                            text_style.clone(),
-                        ))
-                        .with_children(|p| {
-                            p.spawn((TextSpan::new(""), text_style.clone()));
-                        });
-                    });
-                });
-
-                p.spawn(Node {
-                    flex_grow: 3.0,
-                    flex_direction: FlexDirection::Column,
-                    ..Default::default()
-                })
-                .with_children(|p| {
-                    p.spawn(Node { ..Default::default() }).with_children(|p| {
-                        p.spawn((
-                            Name::new("Amount Input"),
-                            BindValues::<AmountSelected>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Value)]),
-                            BindValues::<SelectedItemMaxQuantity>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Max)]),
-                            BorderColor::all(Srgba::hex("111111").unwrap()),
-                            BackgroundColor(Srgba::hex("555555").unwrap().into()),
-                            Node {
-                                width: Val::Px(250.0),
-                                padding: UiRect::all(Val::Px(10.0)),
-                                ..Default::default()
-                            },
-                            TextInput {
-                                input_type: InputType::Integer { min: 0, max: 1000 },
-                                ..Default::default()
-                            },
-                            TextFont {
-                                font_size: FontSize::Px(24.0),
-                                ..text_style.clone()
-                            },
-                        ));
-
                         p.spawn(Node {
-                            flex_grow: 1.0,
-                            margin: UiRect {
-                                right: Val::Px(10.0),
-                                left: Val::Px(20.0),
-                                ..Default::default()
-                            },
                             flex_direction: FlexDirection::Column,
-                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::End,
                             ..Default::default()
                         })
                         .with_children(|p| {
-                            p.spawn(Node {
-                                flex_grow: 1.0,
-                                justify_content: JustifyContent::SpaceBetween,
-                                ..Default::default()
-                            })
-                            .with_children(|p| {
-                                p.spawn((Text::new("0"), text_style_small.clone()));
-
-                                p.spawn((
-                                    BindValues::<SelectedItemMaxQuantity>::new(vec![BindValue::new(
-                                        ui_variables_entity,
-                                        ReactableFields::Text { section: 0 },
-                                    )]),
-                                    Text::new(""),
-                                    text_style_small.clone(),
-                                ));
-                            });
-
+                            p.spawn((Text::new("CREDITS"), text_font(&font, 14.0), TextColor(PANEL_MUTED_TEXT)));
                             p.spawn((
-                                Name::new("Amount slider"),
-                                ShopUiEntity(ui_ent),
-                                BindValues::<AmountSelected>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Value)]),
-                                BindValues::<SelectedItemMaxQuantity>::new(vec![BindValue::new(ui_variables_entity, ReactableFields::Max)]),
-                                Slider {
-                                    min: 0,
-                                    max: 1,
-                                    background_color: Srgba::hex("999999").unwrap().into(),
-                                    foreground_color: css::AQUAMARINE.into(),
-                                    square_color: Srgba::hex("555555").unwrap().into(),
+                                Name::new("Credits"),
+                                ShopText {
+                                    ui,
+                                    field: TextField::Credits,
+                                },
+                                Text::new(""),
+                                text_font(&font, 28.0),
+                                TextColor(CREDITS_COLOR),
+                            ));
+                        });
+
+                        p.spawn((
+                            Name::new("Close Button"),
+                            CloseShopButton(ui),
+                            Node {
+                                width: Val::Px(44.0),
+                                height: Val::Px(44.0),
+                                border_radius: BorderRadius::all(Val::Px(8.0)),
+                                ..Default::default()
+                            },
+                            CosmosButton {
+                                text: Some((CROSS.to_string(), text_font(&font, 24.0), TextColor(PANEL_TEXT))),
+                                button_styles: Some(subtle_button_styles()),
+                                ..Default::default()
+                            },
+                        ))
+                        .observe(on_close_shop);
+                    });
+                });
+
+                // Toolbar
+                p.spawn((
+                    Name::new("Toolbar"),
+                    Node {
+                        padding: UiRect::axes(Val::Px(24.0), Val::Px(16.0)),
+                        column_gap: Val::Px(16.0),
+                        align_items: AlignItems::Center,
+                        ..Default::default()
+                    },
+                ))
+                .with_children(|p| {
+                    p.spawn((
+                        Name::new("Mode Tabs"),
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
+                        Node {
+                            padding: UiRect::all(Val::Px(4.0)),
+                            column_gap: Val::Px(4.0),
+                            border_radius: BorderRadius::all(Val::Px(10.0)),
+                            ..Default::default()
+                        },
+                    ))
+                    .with_children(|p| {
+                        for (mode, label) in [(ShopMode::Buy, "Buy"), (ShopMode::Sell, "Sell")] {
+                            p.spawn((
+                                Name::new(format!("{label} Tab")),
+                                ModeTab { ui, mode },
+                                CosmosButton::default(),
+                                BorderColor::all(Color::NONE),
+                                Node {
+                                    width: Val::Px(110.0),
+                                    height: Val::Px(40.0),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                                    ..Default::default()
+                                },
+                            ))
+                            .observe(on_click_mode_tab)
+                            .with_children(|p| {
+                                p.spawn((Text::new(label), header_font.clone(), TextColor(PANEL_TEXT), IGNORE_PICKING));
+                            });
+                        }
+                    });
+
+                    p.spawn((
+                        Name::new("Search"),
+                        OnSpawnFocus,
+                        BindValues::single(BindValue::<ShopSearch>::new(ui, ReactableFields::Value)),
+                        TextInput {
+                            input_type: InputType::Text { max_length: Some(32) },
+                            ..Default::default()
+                        },
+                        PlaceholderText::from("Search items..."),
+                        body_font.clone(),
+                        TextColor(PANEL_TEXT),
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
+                        BorderColor::all(PANEL_DIVIDER),
+                        Node {
+                            flex_grow: 1.0,
+                            padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            ..Default::default()
+                        },
+                    ));
+                });
+
+                // Body
+                p.spawn((
+                    Name::new("Body"),
+                    Node {
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
+                        padding: UiRect::new(Val::Px(24.0), Val::Px(24.0), Val::Px(0.0), Val::Px(24.0)),
+                        column_gap: Val::Px(24.0),
+                        ..Default::default()
+                    },
+                ))
+                .with_children(|p| {
+                    // Item list
+                    p.spawn((
+                        Name::new("Item List Section"),
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
+                        Node {
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            flex_direction: FlexDirection::Column,
+                            border_radius: BorderRadius::all(Val::Px(12.0)),
+                            padding: UiRect::all(Val::Px(8.0)),
+                            ..Default::default()
+                        },
+                    ))
+                    .with_children(|p| {
+                        p.spawn((
+                            Name::new("Column Headers"),
+                            Node {
+                                padding: UiRect::new(Val::Px(12.0), Val::Px(28.0), Val::Px(6.0), Val::Px(8.0)),
+                                column_gap: Val::Px(12.0),
+                                ..Default::default()
+                            },
+                        ))
+                        .with_children(|p| {
+                            p.spawn((
+                                Text::new("Item"),
+                                small_font.clone(),
+                                TextColor(PANEL_MUTED_TEXT),
+                                Node {
+                                    flex_grow: 1.0,
+                                    ..Default::default()
+                                },
+                            ));
+                            p.spawn((
+                                ShopText {
+                                    ui,
+                                    field: TextField::StockHeader,
+                                },
+                                Text::new(""),
+                                small_font.clone(),
+                                TextColor(PANEL_MUTED_TEXT),
+                                TextLayout::justify(Justify::Right),
+                                Node {
+                                    width: Val::Px(STOCK_COLUMN_WIDTH),
+                                    ..Default::default()
+                                },
+                            ));
+                            p.spawn((
+                                ShopText {
+                                    ui,
+                                    field: TextField::PriceHeader,
+                                },
+                                Text::new(""),
+                                small_font.clone(),
+                                TextColor(PANEL_MUTED_TEXT),
+                                TextLayout::justify(Justify::Right),
+                                Node {
+                                    width: Val::Px(PRICE_COLUMN_WIDTH),
+                                    ..Default::default()
+                                },
+                            ));
+                        });
+
+                        p.spawn((
+                            Name::new("Items Scroll"),
+                            ScrollBox::default(),
+                            Node {
+                                flex_grow: 1.0,
+                                min_height: Val::Px(0.0),
+                                ..Default::default()
+                            },
+                        ))
+                        .with_children(|p| {
+                            p.spawn((
+                                Name::new("Items"),
+                                ItemList(ui),
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(4.0),
+                                    padding: UiRect::right(Val::Px(8.0)),
                                     ..Default::default()
                                 },
                             ));
                         });
                     });
 
-                    shop_entities.buy_sell_button = p
-                        .spawn((
-                            BuyOrSellButton { shop_entity: ui_ent },
-                            Node {
-                                margin: UiRect::top(Val::Px(10.0)),
-                                height: Val::Px(80.0),
-                                ..Default::default()
-                            },
-                            CosmosButton {
-                                text: Some(("BUY".into(), text_style.clone(), Default::default())),
-                                button_styles: Some(ButtonStyles {
-                                    background_color: Srgba::hex("008000").unwrap().into(),
-                                    hover_background_color: css::DARK_GREEN.into(),
-                                    press_background_color: css::DARK_GREEN.into(),
-                                    ..Default::default()
-                                }),
-                                ..Default::default()
-                            },
-                        ))
-                        .observe(on_buy)
-                        .id();
-                });
-            });
-        });
-
-    debug_assert!(shop_entities.buy_sell_button != Entity::PLACEHOLDER);
-
-    commands.entity(ui_ent).insert(shop_entities);
-}
-
-#[derive(Component)]
-struct BuyOrSellButton {
-    shop_entity: Entity,
-}
-
-#[derive(Component)]
-struct PrevClickedEntity(Entity);
-
-#[derive(Component)]
-struct ShopRenderedItem;
-
-fn click_item_event(
-    ev: On<ButtonEvent>,
-    q_shop_entry: Query<(&ShopEntry, &ShopUiEntity)>,
-    mut q_shop: Query<(&mut ShopUi, Option<&PrevClickedEntity>)>,
-    mut q_background_color: Query<&mut BackgroundColor>,
-    q_rendered_item: Query<Entity, With<ShopRenderedItem>>,
-    mut commands: Commands,
-) {
-    let Ok((entry, shop_ui_ent)) = q_shop_entry.get(ev.0) else {
-        error!("Shop item button didn't have shop entry or shop ui entity?");
-        return;
-    };
-
-    let Ok((mut shop_ui, prev_clicked)) = q_shop.get_mut(shop_ui_ent.0) else {
-        error!("Shop item button had invalid shop ui entity?");
-        return;
-    };
-
-    if let Some(prev_clicked) = &prev_clicked
-        && let Ok(mut background_color) = q_background_color.get_mut(prev_clicked.0)
-    {
-        *background_color = Color::NONE.into();
-    }
-
-    commands.entity(shop_ui_ent.0).insert(PrevClickedEntity(ev.0));
-    if let Ok(mut background_color) = q_background_color.get_mut(ev.0) {
-        *background_color = css::AQUAMARINE.into();
-    }
-
-    if shop_ui.selected_item.as_ref().map(|x| x.entry != *entry).unwrap_or(true) {
-        shop_ui.selected_item = Some(SelectedItem { entry: *entry });
-    }
-
-    if let Ok(rendered_item) = q_rendered_item.single() {
-        let item_id = match entry {
-            ShopEntry::Buying {
-                item_id,
-                max_quantity_buying: _,
-                price_per: _,
-            } => *item_id,
-            ShopEntry::Selling {
-                item_id,
-                max_quantity_selling: _,
-                price_per: _,
-            } => *item_id,
-        };
-        commands.entity(rendered_item).insert(RenderItem { item_id });
-    }
-}
-
-fn on_change_selected_item(
-    items: Res<Registry<Item>>,
-    langs: Res<Lang<Item>>,
-    q_changed_credits: Query<(), (With<LocalPlayer>, Or<(Changed<Credits>, Changed<Inventory>)>)>,
-    q_changed_shop_ui: Query<(), Changed<ShopUi>>,
-    q_shop: Query<(&ShopUi, &ShopEntities)>,
-    q_player: Query<(&Credits, &Inventory), With<LocalPlayer>>,
-    mut vars: Query<(
-        &mut AmountSelected,
-        &mut SelectedItemName,
-        &mut SelectedItemDescription,
-        &mut SelectedItemMaxQuantity,
-        &mut PricePerUnit,
-    )>,
-) {
-    if q_changed_credits.is_empty() && q_changed_shop_ui.is_empty() {
-        return;
-    }
-
-    for (shop_ui, shop_entities) in &q_shop {
-        let Some(selected_item) = &shop_ui.selected_item else {
-            continue;
-        };
-
-        let Ok((credits, inventory)) = q_player.single() else {
-            continue;
-        };
-
-        let Ok((
-            mut amount_selected,
-            mut selected_item_name,
-            mut selected_item_description,
-            mut selected_item_max_quantity,
-            mut shop_price_per,
-        )) = vars.get_mut(shop_entities.variables)
-        else {
-            continue;
-        };
-
-        let item_id = match selected_item.entry {
-            ShopEntry::Buying {
-                item_id,
-                max_quantity_buying,
-                price_per,
-            } => {
-                let items_of_this_type = inventory
-                    .iter()
-                    .flatten()
-                    .filter(|x| x.item_id() == item_id)
-                    .map(|x| x.quantity() as u32)
-                    .sum::<u32>();
-
-                selected_item_max_quantity.0 = max_quantity_buying.unwrap_or(10000).min(items_of_this_type);
-                shop_price_per.0 = price_per;
-
-                item_id
-            }
-            ShopEntry::Selling {
-                item_id,
-                max_quantity_selling,
-                price_per,
-            } => {
-                selected_item_max_quantity.0 = max_quantity_selling.min((credits.amount() as u32).checked_div(price_per).unwrap_or(10000));
-                shop_price_per.0 = price_per;
-
-                item_id
-            }
-        };
-
-        amount_selected.0 = amount_selected.0.min(selected_item_max_quantity.0 as u64);
-
-        let item = items.from_numeric_id(item_id);
-        let item_name = langs.get_name(item).unwrap_or(item.unlocalized_name());
-
-        item_name.clone_into(&mut selected_item_name.0);
-        selected_item_description.0 = format!("Description for {item_name}");
-    }
-}
-
-fn update_total(
-    q_credits: Query<&Credits, With<LocalPlayer>>,
-    mut q_changed_amount_selected: Query<(&AmountSelected, &PricePerUnit, &ShopMode, &mut NetCredits), Changed<AmountSelected>>,
-) {
-    for (amount_selected, price_per_unit, shop_mode, mut net_credits) in q_changed_amount_selected.iter_mut() {
-        let Ok(credits) = q_credits.single() else {
-            continue;
-        };
-
-        match *shop_mode {
-            ShopMode::Buy => {
-                net_credits.0 = credits.amount() as i64 - (price_per_unit.0 as u64 * amount_selected.0) as i64;
-            }
-            ShopMode::Sell => {
-                net_credits.0 = credits.amount() as i64 + (price_per_unit.0 as u64 * amount_selected.0) as i64;
-            }
-        }
-    }
-}
-
-fn update_search(
-    q_search: Query<(Entity, &ShopEntities, &ShopUi, &ShopMode, &SearchItemQuery), Or<(Changed<SearchItemQuery>, Changed<ShopMode>)>>,
-    mut commands: Commands,
-    default_font: Res<DefaultFont>,
-    items: Res<Registry<Item>>,
-    lang: Res<Lang<Item>>,
-) {
-    for (ui_ent, shop_ents, shop_ui, shop_mode, search_item_query) in &q_search {
-        let text_style_small = TextFont {
-            font_size: FontSize::Px(24.0),
-            font: default_font.0.clone().into(),
-            ..Default::default()
-        };
-
-        commands
-            .entity(shop_ents.contents_entity)
-            .despawn_related::<Children>()
-            .with_children(|p| {
-                let search = search_item_query.0.to_lowercase();
-
-                for shop_entry in shop_ui.shop.contents.iter() {
-                    let (item_id, price_per) = match *shop_mode {
-                        ShopMode::Buy => {
-                            let ShopEntry::Selling {
-                                item_id,
-                                max_quantity_selling: _,
-                                price_per,
-                            } = shop_entry
-                            else {
-                                continue;
-                            };
-
-                            (*item_id, *price_per)
-                        }
-                        ShopMode::Sell => {
-                            let ShopEntry::Buying {
-                                item_id,
-                                max_quantity_buying: _,
-                                price_per,
-                            } = shop_entry
-                            else {
-                                continue;
-                            };
-
-                            (*item_id, *price_per)
-                        }
-                    };
-
-                    let item = items.from_numeric_id(item_id);
-                    let display_name = lang.get_name(item).unwrap_or(item.unlocalized_name());
-
-                    if !display_name.to_lowercase().contains(&search) {
-                        continue;
-                    }
-
-                    let amount_display = format!("${price_per}");
-
+                    // Details
                     p.spawn((
-                        Name::new(display_name.to_owned()),
-                        *shop_entry,
-                        ShopUiEntity(ui_ent),
-                        CosmosButton::default(),
+                        Name::new("Details"),
+                        BackgroundColor(PANEL_INSET_BACKGROUND),
                         Node {
-                            flex_direction: FlexDirection::Row,
-                            margin: UiRect::vertical(Val::Px(2.0)),
+                            width: Val::Px(380.0),
+                            flex_shrink: 0.0,
+                            flex_direction: FlexDirection::Column,
+                            border_radius: BorderRadius::all(Val::Px(12.0)),
+                            padding: UiRect::all(Val::Px(20.0)),
                             ..Default::default()
                         },
                     ))
-                    .observe(click_item_event)
                     .with_children(|p| {
                         p.spawn((
-                            Name::new("Item Name"),
-                            Text::new(display_name),
-                            text_style_small.clone(),
+                            Name::new("No Selection"),
+                            DetailToggle {
+                                ui,
+                                visible_when_selected: false,
+                            },
                             Node {
                                 flex_grow: 1.0,
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
                                 ..Default::default()
                             },
-                        ));
+                        ))
+                        .with_children(|p| {
+                            p.spawn((
+                                Text::new("Select an item to see its details."),
+                                body_font.clone(),
+                                TextColor(PANEL_MUTED_TEXT),
+                                TextLayout::justify(Justify::Center),
+                            ));
+                        });
+
                         p.spawn((
-                            Name::new("Price"),
-                            Text::new(format!("({amount_display})")),
-                            text_style_small.clone(),
-                        ));
+                            Name::new("Selection"),
+                            DetailToggle {
+                                ui,
+                                visible_when_selected: true,
+                            },
+                            Node {
+                                display: Display::None,
+                                flex_grow: 1.0,
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(10.0),
+                                ..Default::default()
+                            },
+                        ))
+                        .with_children(|p| {
+                            build_details(p, ui, &font);
+                        });
                     });
+                });
+            });
+    }
+}
+
+const STOCK_COLUMN_WIDTH: f32 = 90.0;
+const PRICE_COLUMN_WIDTH: f32 = 110.0;
+
+fn build_details(p: &mut ChildSpawnerCommands, ui: Entity, font: &DefaultFont) {
+    let body_font = text_font(font, 20.0);
+    let label_font = text_font(font, 18.0);
+
+    p.spawn(Node {
+        column_gap: Val::Px(16.0),
+        align_items: AlignItems::Center,
+        margin: UiRect::bottom(Val::Px(6.0)),
+        ..Default::default()
+    })
+    .with_children(|p| {
+        p.spawn((
+            Name::new("Selected Item Icon"),
+            DetailIcon(ui),
+            BackgroundColor(PANEL_INSET_BACKGROUND),
+            Node {
+                width: Val::Px(96.0),
+                height: Val::Px(96.0),
+                flex_shrink: 0.0,
+                border_radius: BorderRadius::all(Val::Px(10.0)),
+                ..Default::default()
+            },
+        ));
+
+        p.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            min_width: Val::Px(0.0),
+            row_gap: Val::Px(4.0),
+            ..Default::default()
+        })
+        .with_children(|p| {
+            p.spawn((
+                ShopText {
+                    ui,
+                    field: TextField::DetailName,
+                },
+                Text::new(""),
+                text_font(font, 26.0),
+                TextColor(PANEL_TEXT),
+            ));
+            p.spawn((
+                ShopText {
+                    ui,
+                    field: TextField::DetailCategory,
+                },
+                Text::new(""),
+                text_font(font, 16.0),
+                TextColor(PANEL_ACCENT),
+            ));
+        });
+    });
+
+    let stat_row =
+        |p: &mut ChildSpawnerCommands, label: Option<&str>, label_field: Option<TextField>, value_field: TextField, color: Color| {
+            p.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                ..Default::default()
+            })
+            .with_children(|p| {
+                let mut label_ecmds = p.spawn((
+                    Text::new(label.unwrap_or_default()),
+                    label_font.clone(),
+                    TextColor(PANEL_MUTED_TEXT),
+                ));
+                if let Some(field) = label_field {
+                    label_ecmds.insert(ShopText { ui, field });
                 }
+                p.spawn((
+                    ShopText { ui, field: value_field },
+                    Text::new(""),
+                    body_font.clone(),
+                    TextColor(color),
+                ));
             });
+        };
+
+    stat_row(p, Some("Price each"), None, TextField::DetailPrice, CREDITS_COLOR);
+    stat_row(p, None, Some(TextField::DetailStockLabel), TextField::DetailStock, PANEL_TEXT);
+    stat_row(p, Some("You own"), None, TextField::DetailOwned, PANEL_TEXT);
+
+    divider(p);
+
+    p.spawn((Text::new("Quantity"), label_font.clone(), TextColor(PANEL_MUTED_TEXT)));
+
+    p.spawn(Node {
+        column_gap: Val::Px(6.0),
+        align_items: AlignItems::Stretch,
+        height: Val::Px(42.0),
+        ..Default::default()
+    })
+    .with_children(|p| {
+        let qty_btn = |p: &mut ChildSpawnerCommands, label: &str, change: QuantityChange, width: f32| {
+            p.spawn((
+                Name::new(format!("Quantity {label}")),
+                QuantityButton { ui, change },
+                Node {
+                    width: Val::Px(width),
+                    flex_shrink: 0.0,
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..Default::default()
+                },
+                CosmosButton {
+                    text: Some((label.into(), text_font(font, 16.0), TextColor(PANEL_TEXT))),
+                    button_styles: Some(subtle_button_styles()),
+                    ..Default::default()
+                },
+            ))
+            .observe(on_click_quantity_button);
+        };
+
+        qty_btn(p, "-10", QuantityChange::Add(-10), 42.0);
+        qty_btn(p, "-1", QuantityChange::Add(-1), 36.0);
+
+        p.spawn((
+            Name::new("Quantity Input"),
+            BindValues::new(vec![BindValue::<ShopQuantity>::new(ui, ReactableFields::Value)]),
+            BindValues::new(vec![BindValue::<ShopMaxQuantity>::new(ui, ReactableFields::Max)]),
+            TextInput {
+                input_type: InputType::Integer {
+                    min: 0,
+                    max: u32::MAX as i64,
+                },
+                ..Default::default()
+            },
+            body_font.clone(),
+            TextColor(PANEL_TEXT),
+            BackgroundColor(PANEL_INSET_BACKGROUND),
+            BorderColor::all(PANEL_DIVIDER),
+            Node {
+                flex_grow: 1.0,
+                min_width: Val::Px(0.0),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..Default::default()
+            },
+        ));
+
+        qty_btn(p, "+1", QuantityChange::Add(1), 36.0);
+        qty_btn(p, "+10", QuantityChange::Add(10), 42.0);
+        qty_btn(p, "Max", QuantityChange::Max, 52.0);
+    });
+
+    // Pushes the totals + confirm button to the bottom
+    p.spawn(Node {
+        flex_grow: 1.0,
+        ..Default::default()
+    });
+
+    stat_row(p, Some("Total"), None, TextField::Total, CREDITS_COLOR);
+    stat_row(p, Some("Balance after"), None, TextField::BalanceAfter, PANEL_TEXT);
+
+    p.spawn((
+        Name::new("Confirm Button"),
+        ConfirmButton(ui),
+        CosmosButton::default(),
+        BackgroundColor(DISABLED_COLOR),
+        Node {
+            height: Val::Px(56.0),
+            margin: UiRect::top(Val::Px(6.0)),
+            border_radius: BorderRadius::all(Val::Px(10.0)),
+            ..Default::default()
+        },
+    ))
+    .observe(on_confirm)
+    .with_children(|p| {
+        p.spawn((
+            ShopText {
+                ui,
+                field: TextField::ConfirmLabel,
+            },
+            Text::new(""),
+            text_font(font, 24.0),
+            TextColor(PANEL_TEXT),
+            IGNORE_PICKING,
+        ));
+    });
+
+    p.spawn((
+        ShopText {
+            ui,
+            field: TextField::Status,
+        },
+        Text::new(""),
+        text_font(font, 16.0),
+        TextColor(PANEL_MUTED_TEXT),
+        TextLayout::justify(Justify::Center),
+        Node {
+            min_height: Val::Px(20.0),
+            ..Default::default()
+        },
+    ));
+}
+
+fn divider(p: &mut ChildSpawnerCommands) {
+    p.spawn((
+        BackgroundColor(PANEL_DIVIDER),
+        Node {
+            height: Val::Px(1.0),
+            margin: UiRect::vertical(Val::Px(6.0)),
+            ..Default::default()
+        },
+    ));
+}
+
+fn subtle_button_styles() -> ButtonStyles {
+    ButtonStyles {
+        background_color: Color::srgba(1.0, 1.0, 1.0, 0.06),
+        foreground_color: PANEL_TEXT,
+        hover_background_color: Color::srgba(1.0, 1.0, 1.0, 0.14),
+        hover_foreground_color: PANEL_TEXT,
+        press_background_color: Color::srgba(1.0, 1.0, 1.0, 0.03),
+        press_foreground_color: PANEL_TEXT,
     }
 }
 
-fn enable_buy_button(
-    mut commands: Commands,
-    mut q_shop_ui: Query<&mut ShopUi>,
-    q_buy_button: Query<(Entity, &BuyOrSellButton), With<CosmosButton>>,
-    mut ev_reader: MessageReader<PurchasedMessage>,
-) {
-    for ev in ev_reader.read() {
-        for (entity, buy_button) in q_buy_button.iter() {
-            let Ok(mut shop_ui) = q_shop_ui.get_mut(buy_button.shop_entity) else {
-                continue;
-            };
-
-            if shop_ui.structure_block.structure() == ev.structure_entity && shop_ui.structure_block.coords() == ev.shop_block {
-                match &ev.details {
-                    Ok(shop) => {
-                        shop_ui.shop = shop.clone();
-                        info!("Purchase successful!");
-                    }
-                    Err(err) => {
-                        info!("{err:?}");
-                    }
-                };
-
-                commands.entity(entity).remove::<Disabled>();
-            }
-        }
+fn on_close_shop(ev: On<ButtonEvent>, q_close: Query<&CloseShopButton>, mut commands: Commands) {
+    if let Ok(close) = q_close.get(ev.0) {
+        commands.entity(close.0).insert(NeedsDespawned);
     }
 }
 
-fn enable_sell_button(
-    mut commands: Commands,
-    mut q_shop_ui: Query<&mut ShopUi>,
-    q_buy_button: Query<(Entity, &BuyOrSellButton), With<CosmosButton>>,
-    mut ev_reader: MessageReader<SoldMessage>,
-) {
-    for ev in ev_reader.read() {
-        for (entity, buy_button) in q_buy_button.iter() {
-            let Ok(mut shop_ui) = q_shop_ui.get_mut(buy_button.shop_entity) else {
-                continue;
-            };
+fn on_click_mode_tab(ev: On<ButtonEvent>, q_tab: Query<&ModeTab>, mut q_mode: Query<&mut ShopMode>) {
+    let Ok(tab) = q_tab.get(ev.0) else {
+        return;
+    };
 
-            if shop_ui.structure_block.structure() == ev.structure_entity && shop_ui.structure_block.coords() == ev.shop_block {
-                match &ev.details {
-                    Ok(shop) => {
-                        shop_ui.shop = shop.clone();
-                        info!("Sell successful!");
-                    }
-                    Err(err) => {
-                        info!("{err:?}");
-                    }
-                };
-
-                commands.entity(entity).remove::<Disabled>();
-            }
-        }
+    if let Ok(mut mode) = q_mode.get_mut(tab.ui) {
+        mode.set_if_neq(tab.mode);
     }
 }
 
-fn on_buy(
+fn on_click_item_row(ev: On<ButtonEvent>, q_row: Query<&ItemRow>, mut q_ui: Query<(&mut SelectedItem, &mut ShopQuantity)>) {
+    let Ok(row) = q_row.get(ev.0) else {
+        return;
+    };
+
+    let Ok((mut selected, mut quantity)) = q_ui.get_mut(row.ui) else {
+        return;
+    };
+
+    if selected.set_if_neq(SelectedItem(Some(row.item_id))) {
+        // This will be clamped down to 0 if they can't buy/sell any
+        quantity.set_if_neq(ShopQuantity(1));
+    }
+}
+
+fn on_click_quantity_button(ev: On<ButtonEvent>, q_btn: Query<&QuantityButton>, mut q_ui: Query<(&mut ShopQuantity, &ShopMaxQuantity)>) {
+    let Ok(btn) = q_btn.get(ev.0) else {
+        return;
+    };
+
+    let Ok((mut quantity, max)) = q_ui.get_mut(btn.ui) else {
+        return;
+    };
+
+    let new_qty = match btn.change {
+        QuantityChange::Add(delta) => (quantity.0 as i64 + delta).clamp(0, max.0 as i64) as u32,
+        QuantityChange::Max => max.0,
+    };
+
+    quantity.set_if_neq(ShopQuantity(new_qty));
+}
+
+fn on_confirm(
     ev: On<ButtonEvent>,
-    mut commands: Commands,
-    mut client: ResMut<RenetClient>,
-    q_shop_ui: Query<(&ShopUi, &AmountSelected)>,
-    q_buy_button: Query<&BuyOrSellButton>,
+    q_btn: Query<&ConfirmButton>,
+    mut q_ui: Query<(&ShopUi, &ShopMode, &SelectedItem, &ShopQuantity, &mut ShopStatus)>,
+    q_shop: Query<&Shop>,
+    mut nevw_transaction: NettyMessageWriter<ShopTransactionMessage>,
 ) {
-    let Ok(buy_button) = q_buy_button.get(ev.0) else {
-        error!("Buy button event missing buy button entity");
+    let Ok(btn) = q_btn.get(ev.0) else {
         return;
     };
 
-    let Ok((shop_ui, amount_selected)) = q_shop_ui.get(buy_button.shop_entity) else {
+    let Ok((shop_ui, &mode, selected, quantity, mut status)) = q_ui.get_mut(btn.0) else {
         return;
     };
 
-    let Some(selected_item) = &shop_ui.selected_item else {
+    if status.pending || quantity.0 == 0 {
+        return;
+    }
+
+    let Ok(shop) = q_shop.get(shop_ui.shop) else {
         return;
     };
 
-    // Prevent accidental duplicate purchases
-    commands.entity(ev.0).insert(Disabled);
+    let Some(entry) = selected.0.and_then(|item_id| find_mode_entry(shop, mode, item_id)) else {
+        return;
+    };
 
-    match selected_item.entry {
-        ShopEntry::Buying {
-            item_id,
-            max_quantity_buying: _,
-            price_per: _,
-        } => {
-            client.send_message(
-                NettyChannelClient::Shop,
-                cosmos_encoder::serialize(&ClientShopMessages::Sell {
-                    shop_block: shop_ui.structure_block.coords(),
-                    structure_entity: shop_ui.structure_block.structure(),
-                    item_id,
-                    quantity: amount_selected.0 as u32,
-                }),
-            );
-        }
-        ShopEntry::Selling {
-            item_id,
-            max_quantity_selling: _,
-            price_per: _,
-        } => {
-            client.send_message(
-                NettyChannelClient::Shop,
-                cosmos_encoder::serialize(&ClientShopMessages::Buy {
-                    shop_block: shop_ui.structure_block.coords(),
-                    structure_entity: shop_ui.structure_block.structure(),
-                    item_id,
-                    quantity: amount_selected.0 as u32,
-                }),
-            );
-        }
+    nevw_transaction.write(ShopTransactionMessage {
+        shop: shop_ui.shop,
+        kind: match mode {
+            ShopMode::Buy => ShopTransactionKind::Buy,
+            ShopMode::Sell => ShopTransactionKind::Sell,
+        },
+        item_id: entry.item_id,
+        quantity: quantity.0,
+    });
+
+    status.pending = true;
+    status.message = None;
+}
+
+fn transaction_error_message(err: ShopTransactionError) -> &'static str {
+    match err {
+        ShopTransactionError::InsufficientFunds => "You can't afford that.",
+        ShopTransactionError::NotEnoughStock => "The shop doesn't have that many in stock.",
+        ShopTransactionError::NotEnoughInventorySpace => "You don't have enough inventory space.",
+        ShopTransactionError::NotEnoughItems => "You don't have that many to sell.",
+        ShopTransactionError::ShopWontBuyThatMany => "The shop won't buy that many.",
+        ShopTransactionError::ItemNotTraded => "The shop doesn't trade that item.",
+        ShopTransactionError::TooFarAway => "You're too far away from the shop.",
     }
 }
 
-fn click_buy_tab(ev: On<ButtonEvent>, mut q_shop_mode: Query<&mut ShopMode>, q_shop_ui_entity: Query<&ShopUiEntity>) {
-    let Ok(shop_ui_ent) = q_shop_ui_entity.get(ev.0) else {
-        return;
-    };
-
-    let Ok(mut shop_mode) = q_shop_mode.get_mut(shop_ui_ent.0) else {
-        return;
-    };
-
-    if *shop_mode != ShopMode::Buy {
-        *shop_mode = ShopMode::Buy;
-    }
-}
-
-fn click_sell_tab(ev: On<ButtonEvent>, mut q_shop_mode: Query<&mut ShopMode>, q_shop_ui_entity: Query<&ShopUiEntity>) {
-    let Ok(shop_ui_ent) = q_shop_ui_entity.get(ev.0) else {
-        return;
-    };
-
-    let Ok(mut shop_mode) = q_shop_mode.get_mut(shop_ui_ent.0) else {
-        return;
-    };
-
-    if *shop_mode != ShopMode::Sell {
-        *shop_mode = ShopMode::Sell;
-    }
-}
-
-/*
-SelectedItemName::default(),
-SelectedItemDescription::default(),
-SelectedItemMaxQuantity::default(),
-NetCredits::default(),
-AmountSelected::default(),
-PricePerUnit::default(),
-SearchItemQuery::default(),
-ShopMode::Buy,
-*/
-
-fn on_change_shop_mode(
-    mut q_shop: Query<
-        (
-            &ShopMode,
-            &ShopEntities,
-            &mut SelectedItemName,
-            &mut SelectedItemDescription,
-            &mut SelectedItemMaxQuantity,
-            &mut PricePerUnit,
-            &mut AmountSelected,
-            &mut ShopModeSign,
-            &mut ShopUi,
-        ),
-        Changed<ShopMode>,
-    >,
-    mut q_button: Query<&mut CosmosButton>,
+fn handle_transaction_results(
+    mut nevr_result: MessageReader<NettyMessageReceived<ShopTransactionResultMessage>>,
+    mut q_ui: Query<(&ShopUi, &mut ShopStatus)>,
+    items: Res<Registry<Item>>,
+    lang: Res<Lang<Item>>,
 ) {
-    for (
-        &shop_mode,
-        shop_entities,
-        mut selected_item_name,
-        mut selected_item_desc,
-        mut selected_item_max_qty,
-        mut price_per_unit,
-        mut amount_selected,
-        mut shop_mode_sign,
-        mut shop_ui,
-    ) in q_shop.iter_mut()
-    {
-        shop_ui.selected_item = None;
-        amount_selected.0 = 0;
-        *selected_item_name = Default::default();
-        *selected_item_desc = Default::default();
-        *selected_item_max_qty = Default::default();
-        *price_per_unit = Default::default();
+    for ev in nevr_result.read() {
+        let Some((_, mut status)) = q_ui.iter_mut().find(|(ui, _)| ui.shop == ev.shop) else {
+            continue;
+        };
 
-        shop_mode_sign.0 = match shop_mode {
-            ShopMode::Buy => "- $",
-            ShopMode::Sell => "+ $",
-        }
-        .into();
+        status.pending = false;
+        status.message = Some(match ev.result {
+            Ok(credits) => {
+                let name = lang.get_name_or_unlocalized(items.from_numeric_id(ev.item_id));
+                let verb = match ev.kind {
+                    ShopTransactionKind::Buy => "Bought",
+                    ShopTransactionKind::Sell => "Sold",
+                };
 
-        if let Ok(mut btn) = q_button.get_mut(shop_entities.buy_sell_button) {
-            btn.text.as_mut().expect("Buy/sell has no text?").0 = match shop_mode {
-                ShopMode::Buy => "BUY",
-                ShopMode::Sell => "SELL",
+                (
+                    format!(
+                        "{verb} {} × {name} for {}.",
+                        format_number(ev.quantity as u64),
+                        format_credits(credits)
+                    ),
+                    true,
+                )
             }
-            .into();
+            Err(err) => (transaction_error_message(err).to_owned(), false),
+        });
+    }
+}
 
-            btn.button_styles = Some(match shop_mode {
-                ShopMode::Buy => ButtonStyles {
-                    background_color: css::DARK_GREEN.into(),
-                    hover_background_color: css::DARK_GREEN.into(),
-                    press_background_color: css::DARK_GREEN.into(),
-                    ..Default::default()
+/// Closes the menu if the shop goes away (despawned, unloaded, block broken, etc).
+fn close_if_shop_gone(mut commands: Commands, q_ui: Query<(Entity, &ShopUi)>, q_shop: Query<(), With<Shop>>) {
+    for (ent, ui) in q_ui.iter() {
+        if !q_shop.contains(ui.shop) {
+            commands.entity(ent).insert(NeedsDespawned);
+        }
+    }
+}
+
+fn on_change_mode(mut q_ui: Query<(Ref<ShopMode>, &mut SelectedItem, &mut ShopQuantity, &mut ShopStatus)>) {
+    for (mode, mut selected, mut quantity, mut status) in q_ui.iter_mut() {
+        if !mode.is_changed() || mode.is_added() {
+            continue;
+        }
+
+        selected.set_if_neq(SelectedItem(None));
+        quantity.set_if_neq(ShopQuantity(0));
+        status.message = None;
+    }
+}
+
+fn rebuild_item_list(
+    mut commands: Commands,
+    q_ui: Query<(&ShopUi, Ref<ShopMode>, Ref<ShopSearch>)>,
+    q_shop: Query<Ref<Shop>>,
+    q_list: Query<(Entity, &ItemList)>,
+    items: Res<Registry<Item>>,
+    lang: Res<Lang<Item>>,
+    font: Res<DefaultFont>,
+) {
+    for (list_ent, list) in q_list.iter() {
+        let Ok((shop_ui, mode, search)) = q_ui.get(list.0) else {
+            continue;
+        };
+
+        let Ok(shop) = q_shop.get(shop_ui.shop) else {
+            continue;
+        };
+
+        if !shop.is_changed() && !mode.is_changed() && !search.is_changed() {
+            continue;
+        }
+
+        let ui = list.0;
+        let mode = *mode;
+        let search = search.0.trim().to_lowercase();
+
+        let mut entries = shop
+            .contents
+            .iter()
+            .filter_map(|e| mode_entry(e, mode))
+            .map(|e| {
+                let item = items.from_numeric_id(e.item_id);
+                (e, lang.get_name_or_unlocalized(item))
+            })
+            .filter(|(_, name)| search.is_empty() || name.to_lowercase().contains(&search))
+            .collect::<Vec<_>>();
+
+        entries.sort_by_key(|(_, name)| name.to_lowercase());
+
+        commands.entity(list_ent).despawn_related::<Children>().with_children(|p| {
+            if entries.is_empty() {
+                p.spawn((
+                    Text::new(if search.is_empty() {
+                        match mode {
+                            ShopMode::Buy => "This shop has nothing for sale.",
+                            ShopMode::Sell => "This shop isn't buying anything.",
+                        }
+                    } else {
+                        "No items match your search."
+                    }),
+                    text_font(&font, 18.0),
+                    TextColor(PANEL_MUTED_TEXT),
+                    Node {
+                        margin: UiRect::all(Val::Px(16.0)),
+                        ..Default::default()
+                    },
+                ));
+                return;
+            }
+
+            for (entry, name) in entries {
+                p.spawn((
+                    Name::new(format!("Shop Item ({name})")),
+                    ItemRow {
+                        ui,
+                        item_id: entry.item_id,
+                    },
+                    CosmosButton::default(),
+                    BackgroundColor(ROW_COLOR),
+                    BorderColor::all(Color::NONE),
+                    Node {
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                        column_gap: Val::Px(12.0),
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        ..Default::default()
+                    },
+                ))
+                .observe(on_click_item_row)
+                .with_children(|p| {
+                    p.spawn((
+                        RenderItem { item_id: entry.item_id },
+                        NoHoverTooltip,
+                        IGNORE_PICKING,
+                        Node {
+                            width: Val::Px(48.0),
+                            height: Val::Px(48.0),
+                            flex_shrink: 0.0,
+                            ..Default::default()
+                        },
+                    ));
+                    p.spawn((
+                        Text::new(name),
+                        text_font(&font, 20.0),
+                        TextColor(PANEL_TEXT),
+                        IGNORE_PICKING,
+                        Node {
+                            flex_grow: 1.0,
+                            min_width: Val::Px(0.0),
+                            ..Default::default()
+                        },
+                    ));
+                    p.spawn((
+                        Text::new(entry.limit.map(|x| format_number(x as u64)).unwrap_or_else(|| "Any".into())),
+                        text_font(&font, 18.0),
+                        TextColor(PANEL_MUTED_TEXT),
+                        TextLayout::justify(Justify::Right),
+                        IGNORE_PICKING,
+                        Node {
+                            width: Val::Px(STOCK_COLUMN_WIDTH),
+                            flex_shrink: 0.0,
+                            ..Default::default()
+                        },
+                    ));
+                    p.spawn((
+                        Text::new(format_credits(entry.price_per as u64)),
+                        text_font(&font, 20.0),
+                        TextColor(CREDITS_COLOR),
+                        TextLayout::justify(Justify::Right),
+                        IGNORE_PICKING,
+                        Node {
+                            width: Val::Px(PRICE_COLUMN_WIDTH),
+                            flex_shrink: 0.0,
+                            ..Default::default()
+                        },
+                    ));
+                });
+            }
+        });
+    }
+}
+
+/// Colors the rows, tabs, and confirm button based on selection & hover state.
+///
+/// These don't use [`ButtonStyles`] because their colors depend on more than just hover state.
+fn style_interactive_elements(
+    q_ui: Query<(&ShopMode, &SelectedItem)>,
+    mut q_rows: Query<(&ItemRow, Option<&PickingInteraction>, &mut BackgroundColor, &mut BorderColor), Without<ModeTab>>,
+    mut q_tabs: Query<(&ModeTab, Option<&PickingInteraction>, &mut BackgroundColor, &mut BorderColor), Without<ItemRow>>,
+    mut q_confirm: Query<
+        (&ConfirmButton, Option<&PickingInteraction>, Has<Disabled>, &mut BackgroundColor),
+        (Without<ItemRow>, Without<ModeTab>),
+    >,
+) {
+    let hovered = |i: Option<&PickingInteraction>| i.is_some_and(|i| *i != PickingInteraction::None);
+
+    for (row, interaction, mut bg, mut border) in q_rows.iter_mut() {
+        let Ok((_, selected)) = q_ui.get(row.ui) else {
+            continue;
+        };
+
+        let is_selected = selected.0 == Some(row.item_id);
+        let (bg_color, border_color) = if is_selected {
+            (SELECTED_COLOR, PANEL_ACCENT)
+        } else if hovered(interaction) {
+            (ROW_HOVER_COLOR, Color::NONE)
+        } else {
+            (ROW_COLOR, Color::NONE)
+        };
+
+        bg.set_if_neq(BackgroundColor(bg_color));
+        border.set_if_neq(BorderColor::all(border_color));
+    }
+
+    for (tab, interaction, mut bg, mut border) in q_tabs.iter_mut() {
+        let Ok((&mode, _)) = q_ui.get(tab.ui) else {
+            continue;
+        };
+
+        let (bg_color, border_color) = if mode == tab.mode {
+            (SELECTED_COLOR, PANEL_ACCENT)
+        } else if hovered(interaction) {
+            (ROW_HOVER_COLOR, Color::NONE)
+        } else {
+            (Color::NONE, Color::NONE)
+        };
+
+        bg.set_if_neq(BackgroundColor(bg_color));
+        border.set_if_neq(BorderColor::all(border_color));
+    }
+
+    for (btn, interaction, disabled, mut bg) in q_confirm.iter_mut() {
+        let Ok((&mode, _)) = q_ui.get(btn.0) else {
+            continue;
+        };
+
+        let color = match (disabled, mode, hovered(interaction)) {
+            (true, _, _) => DISABLED_COLOR,
+            (false, ShopMode::Buy, false) => BUY_COLOR,
+            (false, ShopMode::Buy, true) => BUY_HOVER_COLOR,
+            (false, ShopMode::Sell, false) => SELL_COLOR,
+            (false, ShopMode::Sell, true) => SELL_HOVER_COLOR,
+        };
+
+        bg.set_if_neq(BackgroundColor(color));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_shop_display(
+    mut commands: Commands,
+    q_changed_player: Query<(), (With<LocalPlayer>, Or<(Changed<Credits>, Changed<Inventory>)>)>,
+    mut q_ui: Query<(
+        Entity,
+        &ShopUi,
+        Ref<ShopMode>,
+        Ref<SelectedItem>,
+        &mut ShopQuantity,
+        &mut ShopMaxQuantity,
+        Ref<ShopStatus>,
+    )>,
+    q_shop: Query<Ref<Shop>>,
+    q_player: Query<(&Credits, &Inventory), With<LocalPlayer>>,
+    mut q_text: Query<(&ShopText, &mut Text, &mut TextColor)>,
+    mut q_toggle: Query<(&DetailToggle, &mut Node)>,
+    q_icon: Query<(Entity, &DetailIcon, Option<&RenderItem>)>,
+    q_confirm: Query<(Entity, &ConfirmButton, Has<Disabled>)>,
+    (items, item_lang, categories, category_lang): (
+        Res<Registry<Item>>,
+        Res<Lang<Item>>,
+        Res<Registry<ItemCategory>>,
+        Res<Lang<ItemCategory>>,
+    ),
+) {
+    let player_changed = !q_changed_player.is_empty();
+
+    let Ok((credits, inventory)) = q_player.single() else {
+        return;
+    };
+    let credits = credits.amount();
+
+    for (ui, shop_ui, mode, selected, mut quantity, mut max_quantity, status) in q_ui.iter_mut() {
+        let Ok(shop) = q_shop.get(shop_ui.shop) else {
+            continue;
+        };
+
+        let ui_changed = shop.is_changed() || mode.is_changed() || selected.is_changed() || quantity.is_changed() || status.is_changed();
+        if !ui_changed && !player_changed {
+            continue;
+        }
+
+        let mode = *mode;
+        let entry = selected.0.and_then(|id| find_mode_entry(&shop, mode, id));
+
+        let owned = entry.map(|e| count_owned(inventory, e.item_id)).unwrap_or(0);
+
+        let max = match (entry, mode) {
+            (None, _) => 0,
+            (Some(e), ShopMode::Buy) => {
+                let affordable = credits.checked_div(e.price_per as u64).unwrap_or(u64::MAX);
+                (e.limit.unwrap_or(u32::MAX) as u64).min(affordable) as u32
+            }
+            (Some(e), ShopMode::Sell) => owned.min(e.limit.unwrap_or(u32::MAX)),
+        };
+
+        max_quantity.set_if_neq(ShopMaxQuantity(max));
+        if quantity.0 > max {
+            quantity.0 = max;
+        }
+        let quantity = quantity.0;
+
+        let total = entry.map(|e| e.price_per as u64 * quantity as u64).unwrap_or(0);
+        let balance_after = match mode {
+            ShopMode::Buy => credits.saturating_sub(total),
+            ShopMode::Sell => credits.saturating_add(total),
+        };
+
+        let confirm_label = match (entry, mode) {
+            _ if status.pending => "Processing...".to_owned(),
+            (None, _) => "Select an item".to_owned(),
+            (Some(e), ShopMode::Buy) if max == 0 && e.limit == Some(0) => "Out of stock".to_owned(),
+            (Some(_), ShopMode::Buy) if max == 0 => "Can't afford".to_owned(),
+            (Some(_), ShopMode::Sell) if max == 0 => "None to sell".to_owned(),
+            (Some(_), ShopMode::Buy) => format!("Buy {}", format_number(quantity as u64)),
+            (Some(_), ShopMode::Sell) => format!("Sell {}", format_number(quantity as u64)),
+        };
+
+        let can_confirm = entry.is_some() && quantity > 0 && !status.pending;
+
+        for (confirm_ent, confirm, disabled) in q_confirm.iter() {
+            if confirm.0 != ui || disabled != can_confirm {
+                continue;
+            }
+            if can_confirm {
+                commands.entity(confirm_ent).remove::<Disabled>();
+            } else {
+                commands.entity(confirm_ent).insert(Disabled);
+            }
+        }
+
+        let item = entry.map(|e| items.from_numeric_id(e.item_id));
+        let category = item
+            .and_then(|i| i.category())
+            .and_then(|c| categories.from_id(c))
+            .map(|c| category_lang.get_name_or_unlocalized(c).to_owned())
+            .unwrap_or_default();
+
+        for (shop_text, mut text, mut color) in q_text.iter_mut() {
+            if shop_text.ui != ui {
+                continue;
+            }
+
+            let (value, new_color) = match shop_text.field {
+                TextField::ShopName => (shop.name.clone(), None),
+                TextField::Credits => (format_credits(credits), None),
+                TextField::StockHeader => (
+                    match mode {
+                        ShopMode::Buy => "Stock",
+                        ShopMode::Sell => "Wants",
+                    }
+                    .into(),
+                    None,
+                ),
+                TextField::PriceHeader => (
+                    match mode {
+                        ShopMode::Buy => "Price",
+                        ShopMode::Sell => "Pays",
+                    }
+                    .into(),
+                    None,
+                ),
+                TextField::DetailName => (
+                    item.map(|i| item_lang.get_name_or_unlocalized(i).to_owned()).unwrap_or_default(),
+                    None,
+                ),
+                TextField::DetailCategory => (category.clone(), None),
+                TextField::DetailPrice => (entry.map(|e| format_credits(e.price_per as u64)).unwrap_or_default(), None),
+                TextField::DetailStockLabel => (
+                    match mode {
+                        ShopMode::Buy => "In stock",
+                        ShopMode::Sell => "Shop will buy",
+                    }
+                    .into(),
+                    None,
+                ),
+                TextField::DetailStock => (
+                    entry
+                        .map(|e| e.limit.map(|l| format_number(l as u64)).unwrap_or_else(|| "Any amount".into()))
+                        .unwrap_or_default(),
+                    None,
+                ),
+                TextField::DetailOwned => (format_number(owned as u64), None),
+                TextField::Total => (
+                    format!(
+                        "{}{}",
+                        match mode {
+                            ShopMode::Buy => "-",
+                            ShopMode::Sell => "+",
+                        },
+                        format_credits(total)
+                    ),
+                    None,
+                ),
+                TextField::BalanceAfter => (format_credits(balance_after), None),
+                TextField::ConfirmLabel => (confirm_label.clone(), Some(if can_confirm { PANEL_TEXT } else { PANEL_MUTED_TEXT })),
+                TextField::Status => match &status.message {
+                    Some((msg, success)) => (msg.clone(), Some(if *success { POSITIVE_COLOR } else { NEGATIVE_COLOR })),
+                    None => (String::new(), None),
                 },
-                ShopMode::Sell => ButtonStyles {
-                    background_color: Srgba::hex("880000").unwrap().into(),
-                    hover_background_color: Srgba::hex("880000").unwrap().into(),
-                    press_background_color: Srgba::hex("880000").unwrap().into(),
-                    ..Default::default()
-                },
-            });
+            };
+
+            if text.0 != value {
+                text.0 = value;
+            }
+            if let Some(new_color) = new_color {
+                color.set_if_neq(TextColor(new_color));
+            }
+        }
+
+        for (toggle, mut node) in q_toggle.iter_mut() {
+            if toggle.ui != ui {
+                continue;
+            }
+            let display = if entry.is_some() == toggle.visible_when_selected {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if node.display != display {
+                node.display = display;
+            }
+        }
+
+        if let Some(entry) = entry {
+            for (icon_ent, icon, render_item) in q_icon.iter() {
+                if icon.0 == ui && render_item.is_none_or(|r| r.item_id != entry.item_id) {
+                    commands.entity(icon_ent).insert(RenderItem { item_id: entry.item_id });
+                }
+            }
         }
     }
 }
@@ -1203,15 +1430,9 @@ enum ShopLogicSet {
 }
 
 pub(super) fn register(app: &mut App) {
-    add_reactable_type::<AmountSelected>(app);
-    add_reactable_type::<SelectedItemName>(app);
-    add_reactable_type::<SelectedItemDescription>(app);
-    add_reactable_type::<SelectedItemMaxQuantity>(app);
-    add_reactable_type::<NetCredits>(app);
-    add_reactable_type::<PricePerUnit>(app);
-    add_reactable_type::<ShopMode>(app);
-    add_reactable_type::<SearchItemQuery>(app);
-    add_reactable_type::<ShopModeSign>(app);
+    add_reactable_type::<ShopSearch>(app);
+    add_reactable_type::<ShopQuantity>(app);
+    add_reactable_type::<ShopMaxQuantity>(app);
 
     app.configure_sets(
         Update,
@@ -1220,28 +1441,32 @@ pub(super) fn register(app: &mut App) {
             .run_if(in_state(GameState::Playing)),
     );
 
-    app.add_message::<OpenShopUiMessage>()
-        .add_systems(
-            Update,
-            (
-                open_shop_ui,
-                on_change_shop_mode,
-                on_change_selected_item,
-                update_total,
-                update_search,
-                render_shop_ui,
-                enable_buy_button,
-                enable_sell_button,
-            )
-                .in_set(ShopLogicSet::ShopLogic)
-                .chain(),
+    app.add_message::<OpenShopUiMessage>().add_systems(
+        Update,
+        (
+            open_shop_ui,
+            close_if_shop_gone,
+            build_shop_ui,
+            handle_transaction_results,
+            on_change_mode,
+            rebuild_item_list,
+            update_shop_display,
+            style_interactive_elements,
         )
-        .register_type::<AmountSelected>()
-        .register_type::<SelectedItemName>()
-        .register_type::<SelectedItemDescription>()
-        .register_type::<SelectedItemMaxQuantity>()
-        .register_type::<NetCredits>()
-        .register_type::<PricePerUnit>()
-        .register_type::<ShopMode>()
-        .register_type::<SearchItemQuery>();
+            .in_set(ShopLogicSet::ShopLogic)
+            .chain(),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_number;
+
+    #[test]
+    fn formats_numbers_with_separators() {
+        assert_eq!(format_number(0), "0");
+        assert_eq!(format_number(999), "999");
+        assert_eq!(format_number(1_000), "1,000");
+        assert_eq!(format_number(1_234_567), "1,234,567");
+    }
 }

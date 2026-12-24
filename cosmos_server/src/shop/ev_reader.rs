@@ -1,45 +1,49 @@
+//! Handles players opening and trading with shops
+
 use bevy::prelude::*;
-use bevy_renet::RenetServer;
 use cosmos_core::{
-    block::{Block, block_events::BlockInteractMessage},
+    block::{block_events::BlockInteractMessage, data::BlockData},
     economy::Credits,
-    entities::player::Player,
+    entities::{
+        npc::shop::{OpenShopNpcMenuMessage, ShopNPC},
+        player::Player,
+    },
     events::cancellable::Cancellable,
     inventory::{
         Inventory,
         itemstack::{ItemShouldHaveData, ItemStackSystemSet},
     },
     item::Item,
-    netty::{NettyChannelClient, NettyChannelServer, cosmos_encoder, server::ServerLobby, system_sets::NetworkingSystemsSet},
-    registry::{Registry, identifiable::Identifiable},
+    netty::{
+        server::ServerLobby,
+        sync::events::server_event::{NettyMessageReceived, NettyMessageWriter},
+        system_sets::NetworkingSystemsSet,
+    },
+    physics::location::Location,
+    registry::Registry,
     shop::{
         Shop,
-        netty::{ClientShopMessages, ServerShopMessages, ShopPurchaseError, ShopSellError},
+        netty::{OpenShopMessage, ShopTransactionError, ShopTransactionKind, ShopTransactionMessage, ShopTransactionResultMessage},
     },
-    structure::{Structure, coordinates::BlockCoordinate},
+    structure::Structure,
 };
-use renet::ClientId;
 
-use super::prices::DefaultShopEntries;
+use crate::{
+    GameState,
+    entities::npc::interact::{NpcInteractMessage, NpcInteractionSet},
+};
 
-use crate::GameState;
+/// How far away (in blocks) a player can be from a shop and still trade with it.
+const MAX_TRADING_DISTANCE: f32 = 16.0;
 
-fn generate_fake_shop(default: &DefaultShopEntries) -> Shop {
-    Shop {
-        name: "Cool Shop".into(),
-        contents: default.0.clone(),
-    }
-}
-
-fn on_interact_with_shop(
-    mut server: ResMut<RenetServer>,
+fn on_interact_with_shop_block(
+    mut evr_interact: MessageReader<Cancellable<BlockInteractMessage>>,
+    mut nevw_open_shop: NettyMessageWriter<OpenShopMessage>,
     q_structure: Query<&Structure>,
     q_player: Query<&Player>,
-    blocks: Res<Registry<Block>>,
-    mut ev_reader: MessageReader<Cancellable<BlockInteractMessage>>,
-    default_shop_entries: Res<DefaultShopEntries>,
+    q_shop: Query<(), With<Shop>>,
 ) {
-    for ev in ev_reader.read().flatten() {
+    for ev in evr_interact.read().flatten() {
         let Some(s_block) = ev.block else {
             continue;
         };
@@ -52,259 +56,153 @@ fn on_interact_with_shop(
             continue;
         };
 
-        let block = s_block.block(structure, &blocks);
+        // Only shop blocks have shop data
+        let Some(shop) = structure.block_data(s_block.coords()).filter(|e| q_shop.contains(*e)) else {
+            continue;
+        };
 
-        if block.unlocalized_name() == "cosmos:shop" {
-            let fake_shop_data = generate_fake_shop(&default_shop_entries);
-
-            server.send_message(
-                player.client_id(),
-                NettyChannelServer::Shop,
-                cosmos_encoder::serialize(&ServerShopMessages::OpenShop {
-                    shop_block: s_block.coords(),
-                    structure_entity: s_block.structure(),
-                    shop_data: fake_shop_data,
-                }),
-            );
-        }
+        nevw_open_shop.write(OpenShopMessage { shop }, player.client_id());
     }
 }
 
-#[derive(Message)]
-struct BuyMessage {
-    client_id: ClientId,
-    shop_block: BlockCoordinate,
-    structure_entity: Entity,
-    item_id: u16,
-    quantity: u32,
-}
-
-#[derive(Message)]
-struct SellMessage {
-    client_id: ClientId,
-    shop_block: BlockCoordinate,
-    structure_entity: Entity,
-    item_id: u16,
-    quantity: u32,
-}
-
-fn get_shop(
-    _structure_entity: Entity,
-    _shop_block: BlockCoordinate,
-    default_shop_entries: &DefaultShopEntries,
-    _q_structure: &Query<&Structure>,
-    _q_shop_data: &mut Query<&mut Shop>,
-) -> Option<Shop> {
-    // let structure = q_structure.get(structure_entity).ok()?;
-
-    // let block_data = structure.block_data(shop_block)?;
-
-    // let mut shop = q_shop_data.get_mut(block_data).ok()?;
-
-    Some(generate_fake_shop(default_shop_entries))
-}
-
-fn listen_sell_events(
-    mut server: ResMut<RenetServer>,
-    mut ev_reader: MessageReader<SellMessage>,
+fn on_talk_to_shop_npc(
+    mut evr_interact: MessageReader<NpcInteractMessage>,
+    mut nevw_open_menu: NettyMessageWriter<OpenShopNpcMenuMessage>,
+    q_shop_npc: Query<(&ShopNPC, &ChildOf)>,
     q_structure: Query<&Structure>,
-    mut q_shop_data: Query<&mut Shop>,
-    lobby: Res<ServerLobby>,
-    mut q_player: Query<(&mut Inventory, &mut Credits)>,
-    items: Res<Registry<Item>>,
-    default_shop_entries: Res<DefaultShopEntries>,
-    mut commands: Commands,
+    q_shop: Query<(), With<Shop>>,
+    q_player: Query<&Player>,
 ) {
-    for &SellMessage {
-        client_id,
-        shop_block,
-        structure_entity,
-        item_id,
-        quantity,
-    } in ev_reader.read()
-    {
-        if quantity == 0 {
-            continue;
-        }
-
-        let Some(player_ent) = lobby.player_from_id(client_id) else {
-            error!("Bad player id: {client_id}");
+    for ev in evr_interact.read() {
+        let Ok((shop_npc, parent)) = q_shop_npc.get(ev.npc) else {
             continue;
         };
 
-        let Ok((mut inventory, mut credits)) = q_player.get_mut(player_ent) else {
-            error!("No credits on player entity: {player_ent:?}");
+        let Ok(player) = q_player.get(ev.player) else {
             continue;
         };
 
-        let Some(item) = items.try_from_numeric_id(item_id) else {
-            error!("Invalid item id: {item_id}");
-            continue;
-        };
+        // The station's shop block may have been destroyed, in which case they have nothing to sell.
+        let shop = shop_npc.shop_block_data(parent, &q_structure).filter(|e| q_shop.contains(*e));
 
-        if !inventory.can_take_item(item, quantity as usize) {
-            server.send_message(
-                client_id,
-                NettyChannelServer::Shop,
-                cosmos_encoder::serialize(&ServerShopMessages::SellResult {
-                    shop_block,
-                    structure_entity,
-                    details: Err(ShopSellError::NotEnoughItems),
-                }),
-            );
-            continue;
-        }
-
-        let Some(mut shop) = get_shop(structure_entity, shop_block, &default_shop_entries, &q_structure, &mut q_shop_data) else {
-            continue;
-        };
-
-        server.send_message(
-            client_id,
-            NettyChannelServer::Shop,
-            cosmos_encoder::serialize(&ServerShopMessages::SellResult {
-                shop_block,
-                structure_entity,
-                details: if let Err(error) = shop.sell(item_id, quantity, &mut credits) {
-                    Err(error)
-                } else {
-                    inventory.take_and_remove_item(item, quantity as usize, &mut commands);
-
-                    Ok(shop.clone())
-                },
-            }),
-        );
+        nevw_open_menu.write(OpenShopNpcMenuMessage { npc: ev.npc, shop }, player.client_id());
     }
 }
 
-fn listen_buy_events(
-    mut server: ResMut<RenetServer>,
-    mut ev_reader: MessageReader<BuyMessage>,
-    q_structure: Query<&Structure>,
-    mut q_shop_data: Query<&mut Shop>,
+/// Computes where a shop is. Shops are either entities with a location (such as NPCs) or block
+/// data.
+fn shop_location(
+    shop: Entity,
+    q_location: &Query<&Location>,
+    q_block_data: &Query<&BlockData>,
+    q_structure: &Query<(&Structure, &GlobalTransform, &Location)>,
+) -> Option<Location> {
+    if let Ok(block_data) = q_block_data.get(shop) {
+        let block = block_data.identifier.block;
+        let (structure, g_trans, loc) = q_structure.get(block.structure()).ok()?;
+        return Some(structure.block_world_location(block.coords(), g_trans, loc));
+    }
+
+    q_location.get(shop).ok().copied()
+}
+
+fn handle_transactions(
+    mut nevr_transaction: MessageReader<NettyMessageReceived<ShopTransactionMessage>>,
+    mut nevw_result: NettyMessageWriter<ShopTransactionResultMessage>,
     lobby: Res<ServerLobby>,
-    mut q_player: Query<(&mut Inventory, &mut Credits)>,
+    mut q_shop: Query<&mut Shop>,
+    mut q_player: Query<(&Location, &mut Inventory, &mut Credits), With<Player>>,
+    q_location: Query<&Location>,
+    q_block_data: Query<&BlockData>,
+    q_structure: Query<(&Structure, &GlobalTransform, &Location)>,
     items: Res<Registry<Item>>,
-    default_shop_entries: Res<DefaultShopEntries>,
-    mut commands: Commands,
     has_data: Res<ItemShouldHaveData>,
+    mut commands: Commands,
 ) {
-    for &BuyMessage {
-        client_id,
-        shop_block,
-        structure_entity,
-        item_id,
-        quantity,
-    } in ev_reader.read()
-    {
-        if quantity == 0 {
+    for ev in nevr_transaction.read() {
+        let msg = ev.event;
+
+        if msg.quantity == 0 {
             continue;
         }
 
-        let Some(player_ent) = lobby.player_from_id(client_id) else {
-            error!("Bad player id: {client_id}");
+        let Some(player_ent) = lobby.player_from_id(ev.client_id) else {
             continue;
         };
 
-        let Ok((mut inventory, mut credits)) = q_player.get_mut(player_ent) else {
-            error!("No credits on player entity: {player_ent:?}");
+        let Ok(mut shop) = q_shop.get_mut(msg.shop) else {
+            // Not a shop (or it no longer exists)
             continue;
         };
 
-        let Some(item) = items.try_from_numeric_id(item_id) else {
-            error!("Invalid item id: {item_id}");
+        let Ok((player_loc, mut inventory, mut credits)) = q_player.get_mut(player_ent) else {
             continue;
         };
 
-        if !inventory.can_insert(item, quantity as u16) {
-            server.send_message(
-                client_id,
-                NettyChannelServer::Shop,
-                cosmos_encoder::serialize(&ServerShopMessages::PurchaseResult {
-                    shop_block,
-                    structure_entity,
-                    details: Err(ShopPurchaseError::NotEnoughInventorySpace),
-                }),
-            );
-            continue;
-        }
-
-        let Some(mut shop) = get_shop(structure_entity, shop_block, &default_shop_entries, &q_structure, &mut q_shop_data) else {
+        let Some(item) = items.try_from_numeric_id(msg.item_id) else {
+            warn!("Invalid item id in shop transaction: {}", msg.item_id);
             continue;
         };
 
-        match shop.buy(item_id, quantity, &mut credits) {
-            Ok(_) => {
-                server.send_message(
-                    client_id,
-                    NettyChannelServer::Shop,
-                    cosmos_encoder::serialize(&ServerShopMessages::PurchaseResult {
-                        shop_block,
-                        structure_entity,
-                        details: Ok(shop.clone()),
-                    }),
-                );
+        let result = 'result: {
+            let in_range = shop_location(msg.shop, &q_location, &q_block_data, &q_structure)
+                .is_some_and(|loc| loc.distance_sqrd(player_loc) <= MAX_TRADING_DISTANCE * MAX_TRADING_DISTANCE);
 
-                inventory.insert_item(item, quantity as u16, &mut commands, &has_data);
+            if !in_range {
+                break 'result Err(ShopTransactionError::TooFarAway);
             }
-            Err(msg) => {
-                server.send_message(
-                    client_id,
-                    NettyChannelServer::Shop,
-                    cosmos_encoder::serialize(&ServerShopMessages::PurchaseResult {
-                        shop_block,
-                        structure_entity,
-                        details: Err(msg),
-                    }),
-                );
-            }
-        }
-    }
-}
 
-fn listen_client_shop_messages(
-    mut ev_writer_buy: MessageWriter<BuyMessage>,
-    mut ev_writer_sell: MessageWriter<SellMessage>,
-    mut server: ResMut<RenetServer>,
-) {
-    for client_id in server.clients_id() {
-        while let Some(message) = server.receive_message(client_id, NettyChannelClient::Shop) {
-            let Ok(msg) = cosmos_encoder::deserialize::<ClientShopMessages>(&message) else {
-                error!("Bad shop message from {client_id}");
-                continue;
-            };
+            // Work on a copy so the shop is only marked as changed (and re-synced) if this succeeds
+            let mut new_shop = shop.clone();
 
-            match msg {
-                ClientShopMessages::Buy {
-                    shop_block,
-                    structure_entity,
-                    item_id,
-                    quantity,
-                } => {
-                    ev_writer_buy.write(BuyMessage {
-                        client_id,
-                        item_id,
-                        quantity,
-                        shop_block,
-                        structure_entity,
-                    });
+            match msg.kind {
+                ShopTransactionKind::Buy => {
+                    let Ok(quantity) = u16::try_from(msg.quantity) else {
+                        break 'result Err(ShopTransactionError::NotEnoughInventorySpace);
+                    };
+
+                    if !inventory.can_insert(item, quantity) {
+                        break 'result Err(ShopTransactionError::NotEnoughInventorySpace);
+                    }
+
+                    let cost = match new_shop.buy(msg.item_id, msg.quantity, &mut credits) {
+                        Ok(cost) => cost,
+                        Err(e) => break 'result Err(e),
+                    };
+
+                    inventory.insert_item(item, quantity, &mut commands, &has_data);
+                    shop.set_if_neq(new_shop);
+
+                    Ok(cost)
                 }
-                ClientShopMessages::Sell {
-                    shop_block,
-                    structure_entity,
-                    item_id,
-                    quantity,
-                } => {
-                    ev_writer_sell.write(SellMessage {
-                        client_id,
-                        item_id,
-                        quantity,
-                        shop_block,
-                        structure_entity,
-                    });
+                ShopTransactionKind::Sell => {
+                    if !inventory.can_take_item(item, msg.quantity as usize) {
+                        break 'result Err(ShopTransactionError::NotEnoughItems);
+                    }
+
+                    let earned = match new_shop.sell(msg.item_id, msg.quantity, &mut credits) {
+                        Ok(earned) => earned,
+                        Err(e) => break 'result Err(e),
+                    };
+
+                    inventory.take_and_remove_item(item, msg.quantity as usize, &mut commands);
+                    shop.set_if_neq(new_shop);
+
+                    Ok(earned)
                 }
             }
-        }
+        };
+
+        nevw_result.write(
+            ShopTransactionResultMessage {
+                shop: msg.shop,
+                kind: msg.kind,
+                item_id: msg.item_id,
+                quantity: msg.quantity,
+                result,
+            },
+            ev.client_id,
+        );
     }
 }
 
@@ -312,16 +210,13 @@ pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
         (
-            on_interact_with_shop,
-            listen_client_shop_messages,
-            listen_buy_events,
-            listen_sell_events,
+            on_interact_with_shop_block,
+            on_talk_to_shop_npc.after(NpcInteractionSet::SendInteractions),
+            handle_transactions,
         )
             .chain()
             .run_if(in_state(GameState::Playing))
             .after(NetworkingSystemsSet::ProcessReceivedMessages)
             .before(ItemStackSystemSet::CreateDataEntity),
-    )
-    .add_message::<BuyMessage>()
-    .add_message::<SellMessage>();
+    );
 }

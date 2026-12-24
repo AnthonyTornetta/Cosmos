@@ -14,6 +14,7 @@ use cosmos_core::{
 use rand::{RngExt, seq::IteratorRandom};
 
 use crate::{
+    entities::npc::shop::NeedsShopNPCSpawned,
     init::init_world::ServerSeed,
     persistence::loading::{LoadingBlueprintSystemSet, NeedsBlueprintLoaded},
     rng::get_rng_for_sector,
@@ -133,11 +134,14 @@ fn spawn_shop(
                 continue;
             }
 
-            let mut ecmds = commands.spawn(NeedsBlueprintLoaded {
-                path: "default_blueprints/shop/default.bp".into(),
-                rotation: station_rot,
-                spawn_at: station_loc,
-            });
+            let mut ecmds = commands.spawn((
+                NeedsBlueprintLoaded {
+                    path: "default_blueprints/shop/default.bp".into(),
+                    rotation: station_rot,
+                    spawn_at: station_loc,
+                },
+                NeedsShopNPCSpawned,
+            ));
 
             if let Some(fac) = factions.from_name("Merchant Federation") {
                 ecmds.insert(fac.id());
