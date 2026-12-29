@@ -292,6 +292,9 @@ fn update_missile_system(
                     color: line.color,
                     strength,
                     lifetime,
+                    // WARNING: This will break once missiles are persisteed - this will need to be
+                    // replaced with a game-level persistent time tracker
+                    spawned_at: time.elapsed(),
                 },
                 Causer(ship_entity),
                 Transform::from_xyz(0.0, 0.0, 0.0).looking_at(missile_velocity, Vec3::Y),

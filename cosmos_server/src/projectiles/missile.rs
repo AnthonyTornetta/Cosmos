@@ -134,13 +134,9 @@ fn despawn_missiles(
     mut query: Query<(Entity, &Velocity, &Location, &mut Missile, Option<&Causer>)>,
     time: Res<Time>,
 ) {
+    let elapsed = time.elapsed();
     for (ent, velocity, location, mut missile, causer) in query.iter_mut() {
-        missile.lifetime = missile
-            .lifetime
-            .checked_sub(Duration::from_secs_f32(time.delta_secs()))
-            .unwrap_or(Duration::ZERO);
-
-        if missile.lifetime == Duration::ZERO {
+        if missile.spawned_at + missile.lifetime >= elapsed {
             commands.entity(ent).insert(NeedsDespawned);
 
             let mut ecmds = commands.spawn((

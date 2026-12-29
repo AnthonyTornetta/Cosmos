@@ -13,7 +13,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     block::blocks::fluid::FLUID_COLLISION_GROUP,
     ecs::sets::FixedUpdateSet,
-    netty::sync::{IdentifiableComponent, SyncableComponent, sync_component},
+    netty::{
+        sync::{sync_component, IdentifiableComponent, SyncableComponent},
+        world_tick::WorldTick,
+    },
+    time::UniverseTimestamp,
 };
 
 #[derive(Component, Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -25,6 +29,10 @@ pub struct Missile {
 
     /// How long the missile can be alive before exploding
     pub lifetime: Duration,
+
+    /// The timestamp this missile was spawned at (TODO:: Use some sort of total persistent gametime
+    /// here instead of runtime)
+    pub spawned_at: Duration,
 
     /// Color of the missile's explosion, if it has one specified
     pub color: Option<Color>,
