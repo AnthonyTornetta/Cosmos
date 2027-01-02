@@ -6,6 +6,7 @@ pub mod interact;
 pub mod pathing;
 pub mod person;
 pub mod shop;
+pub mod social;
 pub mod wander;
 
 use cosmos_core::entities::npc::NPC;
@@ -20,5 +21,6 @@ pub(super) fn register(app: &mut App) {
     pathing::register(app);
     person::register(app);
     shop::register(app);
+    social::register(app);
     wander::register(app);
 }

@@ -8,11 +8,18 @@ use cosmos_core::{
     structure::station::station_builder::STATION_LOAD_DISTANCE,
 };
 
-use crate::persistence::loading::{LoadingBlueprintSystemSet, NeedsBlueprintLoaded};
+use crate::{
+    entities::npc::{shop::NeedsShopNPCSpawned, social::NeedsSocialNPCsSpawned},
+    persistence::loading::{LoadingBlueprintSystemSet, NeedsBlueprintLoaded},
+};
 
 use super::super::{SystemItem, UniverseSystems};
 
 const FACTION_STATION_ID: &str = "cosmos:faction_station";
+/// The faction station build type that players can shop at
+const SHOP_BUILD_TYPE: &str = "shop";
+/// How many NPCs hang around a faction's shop station
+const SHOP_SOCIAL_NPCS: usize = 8;
 
 fn spawn_npc_stations(
     q_players: Query<&Location, With<Anchor>>,
@@ -51,6 +58,10 @@ fn spawn_npc_stations(
                 rotation: station_rot,
                 spawn_at: station_loc,
             });
+
+            if bp_name == SHOP_BUILD_TYPE {
+                ecmds.insert((NeedsShopNPCSpawned, NeedsSocialNPCsSpawned { amount: SHOP_SOCIAL_NPCS }));
+            }
 
             if let Some(fac) = factions.from_id(&station.faction) {
                 ecmds.insert(fac.id());

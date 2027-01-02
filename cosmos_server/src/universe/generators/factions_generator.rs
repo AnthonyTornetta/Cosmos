@@ -137,7 +137,7 @@ fn generate_factions(
 
         inner_circle.shuffle(&mut rng);
 
-        let buildings = ["default"];
+        let buildings = ["default", "shop"];
         let mut shop_done = false;
 
         for i in 0..faction_size {
